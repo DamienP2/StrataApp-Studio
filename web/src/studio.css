@@ -212,3 +212,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .fls { max-height: none; }
   .hd2 .muted { display: none; }
 }
+.stl { display: flex; align-items: center; gap: 8px; }
+.stl .inp { flex: 1; min-width: 0; }
+.stl img, .stl > i { width: 96px; height: 54px; border-radius: 8px; object-fit: cover; background: linear-gradient(#232840, #11131e); }
+.btn.sq { flex: none; }

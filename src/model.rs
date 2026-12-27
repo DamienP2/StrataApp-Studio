@@ -27,12 +27,54 @@ pub struct Person {
     /// Son micro (une entrée ; vide : aucun), et son canal (0 : tous).
     pub mic: String,
     pub channel: u8,
+    /// Son invitation dans Call.
+    pub invite: String,
 }
 
 impl Person {
+    fn place(&self) -> Place {
+        Place { cam: self.cam.clone(), mic: self.mic.clone(), channel: self.channel }
+    }
+
     pub fn first(&self) -> &str {
+        if unnamed(&self.name) {
+            return &self.name;
+        }
         self.name.split_whitespace().next().unwrap_or("")
     }
+}
+
+/// Le nom d'une place, tant qu'on ne sait pas qui s'y assoit : « Place 2 ».
+fn unnamed(name: &str) -> bool {
+    name.strip_prefix("Place ").is_some_and(|n| n.parse::<u8>().is_ok())
+}
+
+/// Une place libre à table : sa caméra, son micro.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Place {
+    pub cam: String,
+    pub mic: String,
+    pub channel: u8,
+}
+
+/// Où vont les fichiers d'une émission validée (serveur vide : nulle part).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Copy {
+    pub server: String,
+    pub dir: String,
+    /// Tout, pas seulement l'émission montée et les extraits.
+    pub all: bool,
+}
+
+/// Quelqu'un qui est déjà venu.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Known {
+    pub name: String,
+    pub role: String,
+    pub at: i64,
 }
 
 /// L'habillage : l'entrée où arrive l'image de Graphics, et son élément qui porte le nom de qui parle.
@@ -56,6 +98,9 @@ pub struct Show {
     /// La dernière fois qu'elle a tourné (ms ; 0 : jamais).
     pub last: i64,
     pub people: Vec<Person>,
+    pub free: Vec<Place>,
+    /// La durée prévue (minutes).
+    pub minutes: u32,
     /// Les caméras reliées dont elle ne se sert pas.
     pub off: Vec<String>,
     /// Le son de l'émission : les micros mélangés (vide), ou une entrée (la console).
@@ -66,7 +111,10 @@ pub struct Show {
     pub record: Vec<String>,
     /// Les sorties réseau du Core lancées avec le tournage.
     pub send: Vec<String>,
+    pub copy: Copy,
     pub dress: Dress,
+    /// Lancée à l'improviste : refaite à chaque fois.
+    pub quick: bool,
 }
 
 impl Default for Show {
@@ -76,13 +124,17 @@ impl Default for Show {
             name: String::new(),
             last: 0,
             people: vec![],
+            free: vec![],
+            minutes: 30,
             off: vec![],
             sound: String::new(),
             pace: "normal".into(),
             manual: false,
             record: ["pgm", "cams", "mics"].map(String::from).to_vec(),
             send: vec![],
+            copy: Copy::default(),
             dress: Dress::default(),
+            quick: false,
         }
     }
 }
@@ -97,6 +149,10 @@ pub struct Config {
     /// Les profils du Core : les vidéos, les micros (vide : le premier qui convient).
     pub video: String,
     pub audio: String,
+    /// Ceux qui sont déjà venus, les derniers d'abord.
+    pub known: Vec<Known>,
+    /// Le code de l'écran du plateau (`/e/<code>`).
+    pub screen: String,
 }
 
 impl Config {
@@ -109,9 +165,56 @@ impl Config {
         self.shows.iter_mut().find(|s| s.id == id)
     }
 
+    /// À l'improviste : le plateau tel qu'il était la dernière fois, sans savoir qui s'y assoit. Sans rien de réglé,
+    /// `faces` : les caméras qui ont leur propre son, puis `sound` : une entrée qui n'a que du son.
+    pub fn improvise(&mut self, faces: &[String], sound: Option<String>) {
+        let ready = |s: &&Show| !s.quick;
+        let open = self.current().filter(ready).or(self.shows.iter().filter(ready).max_by_key(|s| s.last)).cloned();
+        let at = open.is_some();
+        let mut s = open.unwrap_or_default();
+        let mut l: Vec<(bool, Place)> = s.people.iter().filter(|p| !p.remote).map(|p| (p.host, p.place())).collect();
+        l.extend(s.free.drain(..).map(|f| (false, f)));
+        l.retain(|(_, p)| !p.cam.is_empty() || !p.mic.is_empty());
+        if l.is_empty() {
+            l = faces.iter().map(|i| (false, Place { cam: i.clone(), mic: i.clone(), channel: 0 })).collect();
+            if !at && l.is_empty() {
+                s.sound = sound.unwrap_or_default();
+            }
+        }
+        let who = |(i, (host, p)): (usize, (bool, Place))| Person {
+            id: crate::new_id(),
+            name: format!("Place {}", i + 1),
+            host,
+            cam: p.cam,
+            mic: p.mic,
+            channel: p.channel,
+            ..Person::default()
+        };
+        s.people = l.into_iter().enumerate().map(who).collect();
+        s.dress.names = false;
+        (s.id, s.name, s.last, s.manual, s.quick) = (crate::new_id(), "Tournage improvisé".into(), 0, false, true);
+        self.shows.retain(|x| !x.quick);
+        self.show = s.id.clone();
+        self.shows.push(s);
+    }
+
+    /// Ces personnes viennent de tourner.
+    pub fn remember(&mut self, l: &[Person], at: i64) {
+        for p in l.iter().rev().filter(|p| !p.name.is_empty() && !unnamed(&p.name)) {
+            self.known.retain(|k| !same(&k.name, &p.name));
+            self.known.insert(0, Known { name: p.name.clone(), role: p.role.clone(), at });
+        }
+        self.known.truncate(300);
+    }
+
     pub fn input(&self, id: &str) -> Option<&Input> {
         self.inputs.iter().find(|i| i.id == id)
     }
+}
+
+/// Le même nom, aux majuscules près.
+pub fn same(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
 fn path(dir: &Path) -> std::path::PathBuf {
@@ -153,6 +256,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn at_a_moment_s_notice() {
+        let p = |n: &str, cam: &str, remote| Person {
+            name: n.into(),
+            cam: cam.into(),
+            mic: "m".into(),
+            host: n == "Claire",
+            remote,
+            ..Person::default()
+        };
+        let mut c = Config::default();
+        c.shows.push(Show {
+            id: "a".into(),
+            people: vec![p("Claire", "1", false), p("Nadia", "9", true)],
+            free: vec![Place { cam: "2".into(), ..Place::default() }],
+            ..Show::default()
+        });
+        c.show = "a".into();
+        for _ in 0..2 {
+            c.improvise(&["x".into()], None);
+            let s = c.current().unwrap();
+            let l: Vec<_> = s.people.iter().map(|p| (p.name.as_str(), p.first(), p.cam.as_str(), p.host)).collect();
+            assert_eq!(l, [("Place 1", "Place 1", "1", true), ("Place 2", "Place 2", "2", false)]);
+            assert!(s.quick && s.free.is_empty() && c.shows.len() == 2 && c.shows[0].people.len() == 2);
+        }
+        let l = c.current().unwrap().people.clone();
+        c.remember(&l, 5);
+        assert!(c.known.is_empty());
+        // Rien n'a jamais été réglé.
+        let mut c = Config::default();
+        c.improvise(&["x".into(), "y".into()], Some("z".into()));
+        assert_eq!((c.current().unwrap().people.len(), c.current().unwrap().sound.as_str()), (2, ""));
+        c.improvise(&[], Some("z".into()));
+        assert_eq!((c.current().unwrap().people.len(), c.current().unwrap().sound.as_str()), (0, "z"));
+    }
+
+    #[test]
     fn it_is_kept_and_read_back() {
         let d = std::env::temp_dir().join(format!("studio-{}", crate::new_id()));
         std::fs::create_dir_all(&d).unwrap();
@@ -171,6 +310,11 @@ mod tests {
     #[test]
     fn names() {
         assert_eq!(clean("  Claire \n Martin ", 40), "Claire Martin");
+        let p = |n: &str| Person { name: n.into(), ..Person::default() };
+        let mut c = Config::default();
+        c.remember(&[p("Ann"), p("Bob")], 1);
+        c.remember(&[p("bob"), p("")], 2);
+        assert_eq!(c.known.iter().map(|k| (k.name.as_str(), k.at)).collect::<Vec<_>>(), [("bob", 2), ("Ann", 1)]);
         assert_eq!(Person { name: "Claire Martin".into(), ..Person::default() }.first(), "Claire");
     }
 }

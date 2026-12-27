@@ -13,6 +13,18 @@ core = ">=0.5.224, <1"
 [run]
 command = "bin/strata-studio"
 
+# L'écran du plateau (`/e/<code>`) s'ouvre sans session ; un code ne se devine pas.
+[relay]
+public = ["/e/", "/assets/", "/theme.js", "/favicon.svg"]
+
+# La question à reprendre, écrite sur ce serveur (Core › Système › IA).
+[[ai]]
+id = "studio.speech"
+name = "Écrire la question à reprendre"
+models = ["whisper-small"]
+notify = "/strata/ai"
+test = "/strata/ai/test"
+
 # Les caméras, les micros, les invités, l'habillage : une entrée par source reliée dans le Routage.
 [inputs]
 path = "/strata/inputs"
@@ -50,6 +62,18 @@ name = "Lancer et terminer le tournage"
 default = false
 
 [[rights]]
+id = "studio.redo"
+group = "Pendant l’émission"
+name = "Refaire un passage, noter un bon moment"
+default = false
+
+[[rights]]
+id = "studio.hold"
+group = "Pendant l’émission"
+name = "Afficher l’image d’attente"
+default = false
+
+[[rights]]
 id = "studio.cut"
 group = "Pendant l’émission"
 name = "Choisir l’image à la main"
@@ -71,6 +95,12 @@ default = true
 id = "studio.people"
 group = "Préparation"
 name = "Placer les personnes, les caméras et les micros"
+default = false
+
+[[rights]]
+id = "studio.invite"
+group = "Préparation"
+name = "Inviter à distance"
 default = false
 
 [[rights]]
@@ -110,6 +140,12 @@ name = "Voir et lire les enregistrements"
 default = true
 
 [[rights]]
+id = "studio.files.finish"
+group = "Enregistrements"
+name = "Revoir et valider l’émission"
+default = false
+
+[[rights]]
 id = "studio.files.download"
 group = "Enregistrements"
 name = "Télécharger"
@@ -130,5 +166,5 @@ default = false
 [[rights]]
 id = "studio.setup"
 group = "Réglages"
-name = "Choisir les profils d’enregistrement"
+name = "Choisir les profils, l’image d’attente et l’écran du plateau"
 default = false

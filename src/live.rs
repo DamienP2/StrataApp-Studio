@@ -195,6 +195,11 @@ struct Want {
 /// Les crêtes de l'instant (dBFS), par source.
 fn levels(app: &App, of: &[String]) -> Value {
     let one = |id: &String| {
+        // « ~personne » : le niveau de sa voix, celui que juge l'essai.
+        if let Some(p) = id.strip_prefix('~') {
+            let l = app.air.lock().unwrap().loud.get(p).copied().unwrap_or(-120.0);
+            return Some((id.clone(), json!([(l as f64 * 10.0).round() / 10.0])));
+        }
         let f = app.feeds.get(id)?;
         f.meter();
         let v: Vec<f64> = f.levels.read().unwrap().iter().map(|l| (l.peak as f64 * 10.0).round() / 10.0).collect();
@@ -205,7 +210,18 @@ fn levels(app: &App, of: &[String]) -> Value {
 
 pub async fn open(State(app): State<Arc<App>>, me: User, ws: WebSocketUpgrade) -> Response {
     let ears = me.can(user::LISTEN);
-    ws.max_message_size(64 * 1024).on_upgrade(move |s| show(app, s, ears))
+    ws.max_message_size(64 * 1024).on_upgrade(move |s| show(app, s, ears, true))
+}
+
+/// Pour l'écran du plateau : le programme et la caméra de qui s'essaie, sans le son.
+pub fn screen(app: Arc<App>, ws: WebSocketUpgrade) -> Response {
+    ws.max_message_size(4 * 1024).on_upgrade(move |s| show(app, s, false, false))
+}
+
+/// La caméra de la personne qui s'essaie.
+fn tried(app: &App) -> Option<String> {
+    let who = app.guide.lock().unwrap().who.clone();
+    app.config().current()?.people.iter().find(|p| p.id == who).map(|p| p.cam.clone()).filter(|c| !c.is_empty())
 }
 
 fn message(kind: u8, id: &str, body: &[u8]) -> Message {
@@ -231,7 +247,7 @@ async fn hear(rx: &mut Sound) -> (String, Arc<Vec<i16>>) {
     }
 }
 
-async fn show(app: Arc<App>, socket: WebSocket, ears: bool) {
+async fn show(app: Arc<App>, socket: WebSocket, ears: bool, all: bool) {
     let (mut sink, mut stream) = socket.split();
     let mut tick = app.shots.tick.subscribe();
     let mut beat = tokio::time::interval(Duration::from_secs(1));
@@ -252,6 +268,12 @@ async fn show(app: Arc<App>, socket: WebSocket, ears: bool) {
                     w.sources.truncate(MANY);
                     w.levels.truncate(MANY);
                     w.listen = w.listen.filter(|_| ears);
+                    if !all {
+                        let cam = tried(&app);
+                        w.sources.retain(|k| [Some("pgm"), cam.as_deref()].contains(&Some(k.trim_end_matches('@'))));
+                        let who = format!("~{}", app.guide.lock().unwrap().who);
+                        w.levels.retain(|k| *k == who);
+                    }
                     want = w;
                     sent.retain(|k, _| want.sources.contains(k));
                     slots = want.sources.iter().map(|k| (k.clone(), app.shots.ask(k))).collect();

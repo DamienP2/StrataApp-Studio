@@ -67,6 +67,18 @@ const FR: Record<string, string> = {
   'this is still being recorded': 'Encore en cours d’enregistrement',
   'the folder is not valid': 'Dossier refusé',
   'this server is not here': 'Ce serveur n’est plus dans le Core',
+  'no network output is linked': 'Aucune sortie réseau reliée au programme dans le Routage',
+  'nothing is being recorded': 'Rien n’est enregistré',
+  'it is already being done again': 'La reprise est déjà lancée',
+  'nobody has spoken yet': 'Personne n’a encore parlé',
+  'no call channel is free': 'Aucun canal de Call libre : à relier à Studio dans le Routage',
+  'the recording is not closed yet': 'L’enregistrement se ferme, encore un instant',
+  'the recording cannot be read': 'L’enregistrement ne se lit pas',
+  'the show is already being made': 'L’émission est en cours de fabrication',
+  'nothing is left of the show': 'Il ne reste rien de l’émission : remets un passage',
+  'the film could not be made': 'La fabrication a échoué',
+  'this is not a PNG or a JPEG picture': 'Choisis une image PNG ou JPEG',
+  stopped: 'Studio s’est arrêté pendant la fabrication',
   'the settings cannot be written': 'Réglages non enregistrés',
 };
 export const said = (m: string) => FR[m] ?? m.replace(/^.*(missing right|not allowed|forbidden|administrators).*$/i, 'Pas permis');

@@ -2,13 +2,16 @@
 //! seulement pendant un tournage, si l'émission la diffuse. Revu toutes les trois secondes.
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::Duration,
 };
 
 use serde_json::{json, Value};
 
-use crate::{mix, App, Nudge};
+use crate::{mix, model::Show, App, Nudge};
 
 pub const CHANNELS: [(&str, &str); 2] = [("pgm", "Programme"), ("clean", "Sans habillage")];
 
@@ -16,12 +19,41 @@ pub const CHANNELS: [(&str, &str); 2] = [("pgm", "Programme"), ("clean", "Sans h
 pub struct Dests {
     started: Mutex<BTreeSet<String>>,
     pub listed: Mutex<Vec<Value>>,
+    /// Le direct est ouvert sans tournage, sur l'image d'attente : pendant le décompte, et un peu après la fin.
+    pub ahead: AtomicBool,
     pub wake: Nudge,
+}
+
+/// Ouvre ou ferme le direct autour du tournage. Le Core met quelques secondes à lancer une diffusion, et ce qui part a
+/// un peu de retard : sans cela, le public perdrait le début et la fin.
+pub fn ahead(app: &App, on: bool) {
+    app.out.hold(on);
+    app.dests.ahead.store(on, Ordering::SeqCst);
+    app.dests.wake.ring();
 }
 
 /// Une sortie qui part sur internet ou le réseau : elle attend le tournage.
 pub fn cast(d: &Value) -> bool {
     d["kind"] == "stream"
+}
+
+/// Où part le direct du journaliste : les sorties réseau choisies pour l'émission, sinon toutes celles qui sont reliées
+/// au programme (leur id, leur nom).
+pub fn casts(app: &App, s: &Show) -> Vec<(String, String)> {
+    let l = app.dests.listed.lock().unwrap();
+    // Le Core l'allume quand Studio la lance et l'éteint quand il la rend : éteinte, elle est prête.
+    let ours = |d: &&Value| cast(d) && CHANNELS.iter().any(|c| d["channel"] == c.0);
+    let all: Vec<(String, String)> = l
+        .iter()
+        .filter(ours)
+        .filter_map(|d| Some((d["id"].as_str()?.to_string(), d["name"].as_str().unwrap_or("").to_string())))
+        .collect();
+    let some: Vec<_> = all.iter().filter(|d| s.send.contains(&d.0)).cloned().collect();
+    if some.is_empty() {
+        all
+    } else {
+        some
+    }
 }
 
 /// Les sorties voulues : leur id dans le Core, le flux à leur donner.
@@ -54,8 +86,15 @@ fn review(app: &App) {
     };
     *app.dests.listed.lock().unwrap() = listed.clone();
     let c = app.config();
-    let send = c.current().filter(|_| app.rolling()).map(|s| s.send.as_slice());
-    let want = wanted(&listed, send);
+    let live = app.roll.lock().unwrap().as_ref().map(|r| r.live);
+    let send: Option<Vec<String>> = match (c.current(), live) {
+        (Some(s), Some(None)) => Some(s.send.clone()),
+        (Some(s), l) if l == Some(Some(true)) || (l.is_none() && app.dests.ahead.load(Ordering::SeqCst)) => {
+            Some(casts(app, s).into_iter().map(|d| d.0).collect())
+        }
+        _ => None,
+    };
+    let want = wanted(&listed, send.as_deref());
     let ours = format!("{}/", crate::core::app_id());
     for d in &listed {
         let (Some(id), src) = (d["id"].as_str(), d["source"].as_str().unwrap_or("")) else { continue };

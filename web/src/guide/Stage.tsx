@@ -1,0 +1,97 @@
+// L'écran du plateau (`/e/<code>`), en 1920 × 1080 mis à l'échelle : la consigne, le décompte, le retour, le temps.
+import { useEffect, useState } from 'react';
+import { Check, RotateCcw } from 'lucide-react';
+import { connect } from '../live';
+import type { Redo, Tried } from '../types';
+import { hm, now, setClock, useNow } from '../util';
+import { Eye, Level, again, asks, first, mmss, useAwake } from './parts';
+import './guide.css';
+
+interface Seen {
+  name: string | null;
+  when: { start: number | null; minutes: number } | null;
+  roll: { at: number; live: boolean } | null;
+  test: { id: string; name: string; cam: string; state: Tried; other: string | null } | null;
+  count: { at: number; live: boolean } | null;
+  redo: Redo | null;
+  hold: boolean;
+  ended: number;
+  next: string | null;
+  zone: string | null;
+}
+
+const Ring = ({ r, v }: { r: number; v: number }) => <svg className="rg" viewBox="0 0 400 400"><circle cx="200" cy="200" r={r} /><circle cx="200" cy="200" r={r} className="v" strokeDasharray={`${2 * Math.PI * r * Math.max(0, Math.min(1, v))} 9999`} transform="rotate(-90 200 200)" /></svg>;
+
+function Count({ at }: { at: number }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    let f = requestAnimationFrame(function go() {
+      tick((n) => n + 1);
+      f = requestAnimationFrame(go);
+    });
+    return () => cancelAnimationFrame(f);
+  }, []);
+  const left = at - now();
+  return <div className="plx cen"><Eye id="pgm" soft c="far" /><div className="cnt"><Ring r={190} v={left / 5000} /><b>{Math.max(1, Math.ceil(left / 1000))}</b></div><span>On commence</span></div>;
+}
+
+function Face({ s }: { s: Seen }) {
+  const t = useNow();
+  if (s.count && !(s.roll && s.count.at <= now())) return <Count at={s.count.at} />;
+  if (s.roll) {
+    if (s.redo) {
+      const [a, b] = again(s.redo);
+      return <div className="plx qt"><Eye id="pgm" soft c="far" /><span className="over"><RotateCcw size={44} strokeWidth={1.7} />{a}</span><blockquote className={b.length > 90 ? 'long' : ''}>{b}</blockquote></div>;
+    }
+    const long = Math.max(1, s.when?.minutes ?? 30) * 60000;
+    const left = long - (t - s.roll.at);
+    const soon = left <= 300_000;
+    return (
+      <div className="plx prun"><div className="pv"><Eye id="pgm" big /><span className={`rec ${s.hold ? 'wait' : ''}`}><i />{s.hold ? 'Image d’attente' : s.roll.live ? 'En direct' : 'Tournage'}</span></div>
+        <div className="ps"><div className={`pring ${soon ? 'warn' : ''}`}><Ring r={188} v={left / long} /><div><small>{left >= 0 ? 'Temps restant' : 'Dépassement'}</small><b className={Math.abs(left) >= 3_600_000 ? 'h' : ''}>{mmss(Math.abs(left))}</b></div></div>
+          {soon ? <div className="nx"><small>Pensez à</small><b>Conclure</b></div> : s.next && <div className="nx"><small>Ensuite</small><b>{s.next}</b></div>}</div></div>
+    );
+  }
+  if (s.test) {
+    const { id, name, cam, state } = s.test;
+    const [warn, ask] = asks(name, state, s.test.other ?? '');
+    return <div className="plx"><Eye id={cam} big /><div className="shade" /><div className="pask"><span className={warn ? 'warn' : ''}>{warn || name}</span><h1>{state === 'ok' ? `C’est bon, merci ${first(name)}` : ask}</h1><Level id={id} good={state === 'ok'} /></div></div>;
+  }
+  if (s.ended && t - s.ended < 60_000) return <div className="plx cen"><Eye id="pgm" soft c="far" /><div className="okc"><Check size={120} strokeWidth={1.5} /></div><h1>C’est tourné, merci</h1><span>Vous n’êtes plus enregistrés</span></div>;
+  return <div className="plx cen idle"><Eye id="pgm" soft c="far" /><b>{hm(t)}</b><h1>{s.name ?? 'Studio'}</h1>{s.when?.start && s.when.start > t && <span>À {hm(s.when.start)}</span>}</div>;
+}
+
+export function Stage({ code }: { code: string }) {
+  const [s, setS] = useState<Seen | null>(null);
+  const [why, setWhy] = useState('');
+  const [z, setZ] = useState(1);
+  useAwake();
+  useEffect(() => {
+    connect(`/e/api/${code}/live`);
+    const fit = () => setZ(Math.min(innerWidth / 1920, innerHeight / 1080));
+    fit();
+    addEventListener('resize', fit);
+    let on = true;
+    let had = '';
+    void (async () => {
+      while (on) {
+        try {
+          const r = await fetch(`/e/api/${code}/state`, { signal: AbortSignal.timeout(4000) });
+          if (r.status === 404) setWhy('Cette adresse ne marche plus');
+          else if (r.ok) {
+            const v = (await r.json()) as { now: number; state: Seen };
+            setClock(v.now, v.state.zone);
+            const k = JSON.stringify(v.state);
+            if (k !== had) (setS(v.state), (had = k));
+            setWhy('');
+          } else setWhy('Studio ne répond pas');
+        } catch {
+          setWhy('Studio ne répond pas');
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    })();
+    return () => ((on = false), removeEventListener('resize', fit));
+  }, [code]);
+  return <div className="stg st-dark"><div style={{ transform: `translate(-50%, -50%) scale(${z})` }}>{s && <Face s={s} />}{why && <p className="lost">{why}</p>}</div></div>;
+}

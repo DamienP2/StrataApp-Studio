@@ -11,11 +11,11 @@ use serde_json::{json, Value};
 
 use crate::{
     core::{app_id, Hand},
-    dress, mix,
+    dests, dress, mix,
     model::{self, Show},
     new_id, now_ms,
     rec::{self, Job, Pic, Snd},
-    App,
+    screen, App,
 };
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -55,6 +55,36 @@ pub struct Take {
     pub end: i64,
     pub by: String,
     pub items: Vec<Item>,
+    /// L'émission, et ce qui s'est passé pendant (ms depuis le début des fichiers).
+    pub show: String,
+    pub marks: Vec<Mark>,
+    /// Lancé par le journaliste : à revoir et à valider.
+    pub guided: bool,
+    pub made: Made,
+}
+
+/// Un passage à refaire (`redo`), un bon moment (`good`), l'image d'attente (`hold`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Mark {
+    pub id: String,
+    pub kind: String,
+    pub from: i64,
+    /// 0 : pas encore fini.
+    pub to: i64,
+    /// Retiré de l'émission ; pour un bon moment, à garder en extrait.
+    pub on: bool,
+    pub who: String,
+    pub question: bool,
+    pub text: String,
+}
+
+/// L'émission validée : rien, `busy`, `ok`, `error`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Made {
+    pub state: String,
+    pub error: String,
 }
 
 /// Le tournage en cours.
@@ -62,6 +92,10 @@ pub struct Roll {
     pub id: String,
     pub show: String,
     pub at: i64,
+    /// Le début des fichiers.
+    pub zero: i64,
+    /// Lancé par le journaliste : en direct, ou non ; None : par la régie.
+    pub live: Option<bool>,
     pub by: String,
     jobs: Vec<(String, Arc<Job>)>,
 }
@@ -116,6 +150,9 @@ impl Takes {
                 }
                 let _ = model::write(&p.join("take.json"), &t);
             }
+            if t.made.state == "busy" {
+                t.made = Made { state: "error".into(), error: "stopped".into() };
+            }
             for s in t.items.iter_mut().flat_map(|i| &mut i.sent).filter(|s| s.state == "wait") {
                 (s.state, s.error) = ("error".into(), "stopped".into());
             }
@@ -147,7 +184,7 @@ impl Takes {
         p.is_file().then_some((p, t, i))
     }
 
-    fn edit(&self, id: &str, f: impl FnOnce(&mut Take)) {
+    pub fn edit(&self, id: &str, f: impl FnOnce(&mut Take)) {
         let mut l = self.list.lock().unwrap();
         let Some(t) = l.iter_mut().find(|t| t.id == id) else { return };
         f(t);
@@ -156,7 +193,19 @@ impl Takes {
         }
     }
 
-    fn item(&self, take: &str, item: &str, f: impl FnOnce(&mut Item)) {
+    pub fn add_mark(&self, id: &str, m: Mark) {
+        self.edit(id, |t| t.marks.push(m));
+    }
+
+    pub fn mark(&self, id: &str, mark: &str, f: impl FnOnce(&mut Mark)) {
+        self.edit(id, |t| {
+            if let Some(m) = t.marks.iter_mut().find(|m| m.id == mark) {
+                f(m);
+            }
+        });
+    }
+
+    pub fn item(&self, take: &str, item: &str, f: impl FnOnce(&mut Item)) {
         self.edit(take, |t| {
             if let Some(i) = t.items.iter_mut().find(|i| i.id == item) {
                 f(i);
@@ -199,9 +248,11 @@ enum PicOf {
 }
 
 /// Les fichiers d'une émission.
-fn wants(app: &App, s: &Show) -> Vec<Want> {
+fn wants(app: &App, s: &Show, guided: bool) -> Vec<Want> {
     let c = app.config();
-    let on = |k: &str| s.record.iter().any(|r| r == k);
+    // Le journaliste relit l'émission et reçoit ses extraits verticaux : ces deux-là sont toujours enregistrés.
+    let upright = guided && rec::upright(&app.profiles.read().unwrap(), &c.video).is_some();
+    let on = |k: &str| s.record.iter().any(|r| r == k) || (guided && k == "pgm") || (upright && k == "vertical");
     let mut l = vec![];
     let ours = |id: &str| Snd(vec![format!("{}/audio", mix::flow(id))], None, 0);
     for (kind, id, name) in [("pgm", "pgm", "Émission"), ("clean", "clean", "Sans habillage")] {
@@ -249,11 +300,32 @@ pub fn rate(app: &App, s: &Show) -> f64 {
         "vertical" => rec::rate(rec::upright(&all, &c.video)),
         _ => rec::rate(rec::video(&all, &c.video)),
     };
-    wants(app, s).into_iter().map(one).sum()
+    wants(app, s, true).into_iter().map(one).sum()
 }
 
-/// Lance le tournage : tous les fichiers partent du même instant.
-pub fn start(app: &Arc<App>, hand: &Hand, by: &str) -> Result<(), String> {
+/// Le tournage peut-il partir ? Dit avant le décompte.
+pub fn check(app: &App, live: bool) -> Result<(), String> {
+    let c = app.config();
+    let s = c.current().ok_or("no show is open")?;
+    app.mxl().ok_or("the server does not answer")?;
+    app.out.video.lock().unwrap().ok_or("no camera has a picture")?;
+    if app.rolling() {
+        return Err("it is already running".into());
+    }
+    if *app.full.lock().unwrap() {
+        return Err("the storage is full".into());
+    }
+    if rec::video(&app.profiles.read().unwrap(), &c.video).is_none() {
+        return Err("no encoding profile of the Core fits".into());
+    }
+    if live && dests::casts(app, s).is_empty() {
+        return Err("no network output is linked".into());
+    }
+    Ok(())
+}
+
+/// Lance le tournage : tous les fichiers partent du même instant. `live` : lancé par le journaliste, en direct ou non.
+pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Result<(), String> {
     let c = app.config();
     let s = c.current().ok_or("no show is open")?;
     let mxl = app.mxl().ok_or("the server does not answer")?;
@@ -262,15 +334,24 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str) -> Result<(), String> {
     if roll.is_some() {
         return Err("it is already running".into());
     }
-    let l = wants(app, s);
+    let l = wants(app, s, live.is_some());
     if !l.is_empty() && *app.full.lock().unwrap() {
         return Err("the storage is full".into());
     }
-    let (id, at) = (new_id(), now_ms());
-    let from = rec::align(mxl.now_ns() + 400_000_000, &v);
+    let (id, at, ns) = (new_id(), now_ms(), mxl.now_ns());
+    let from = rec::align(ns + 400_000_000, &v);
+    let zero = at + (from.saturating_sub(ns) / 1_000_000) as i64;
     let dir = app.takes.folder(&id);
     let day = app.now().strftime("%Y-%m-%d").to_string();
-    let mut t = Take { id: id.clone(), name: format!("{} {day}", s.name), at, by: by.into(), ..Take::default() };
+    let mut t = Take {
+        id: id.clone(),
+        name: format!("{} {day}", s.name),
+        at,
+        by: by.into(),
+        show: s.id.clone(),
+        guided: live.is_some(),
+        ..Take::default()
+    };
     let mut jobs = vec![];
     if !l.is_empty() {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -353,8 +434,12 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str) -> Result<(), String> {
     }
     *app.names.lock().unwrap() = n;
     tracing::info!("{by} started « {} » ({} files)", s.name, jobs.len());
-    *roll = Some(Roll { id, show: s.id.clone(), at, by: by.into(), jobs });
+    *roll = Some(Roll { id, show: s.id.clone(), at, zero, live, by: by.into(), jobs });
     drop(roll);
+    app.out.hold(false);
+    if live.is_none() {
+        app.guide.lock().unwrap().begin();
+    }
     // Qui est déjà seul à l'image a son nom aussi.
     let cam = app.air.lock().unwrap().cam.clone();
     let l: Vec<&str> = s.people.iter().filter(|p| p.cam == cam).map(|p| p.id.as_str()).collect();
@@ -364,6 +449,8 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str) -> Result<(), String> {
     let show = s.id.clone();
     let _ = app.change(|c| {
         c.shows.iter_mut().filter(|s| s.id == show).for_each(|s| s.last = at);
+        let l = c.current().map(|s| s.people.clone()).unwrap_or_default();
+        c.remember(&l, at);
         Ok(())
     });
     app.dests.wake.ring();
@@ -372,10 +459,25 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str) -> Result<(), String> {
 
 /// Termine : tous les fichiers s'arrêtent au même instant ; ils se ferment ensuite tout seuls.
 pub fn stop(app: &App) -> Result<(), String> {
+    // Le direct reste ouvert un peu : voir `guide::tail`.
+    if app.roll.lock().unwrap().as_ref().is_some_and(|r| r.live == Some(true)) {
+        app.dests.ahead.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     let r = app.roll.lock().unwrap().take().ok_or("nothing is running")?;
     let at = app.mxl().map_or(1, |m| m.now_ns());
     r.jobs.iter().for_each(|(_, j)| j.stop(at));
-    app.takes.edit(&r.id, |t| t.end = now_ms());
+    let end = now_ms();
+    app.out.hold(false);
+    {
+        let mut g = app.guide.lock().unwrap();
+        g.begin();
+        g.ended = end;
+    }
+    app.takes.edit(&r.id, |t| {
+        t.end = end;
+        // Une reprise jamais dite : ce qui était à refaire est retiré jusqu'au bout.
+        t.marks.iter_mut().filter(|m| m.to == 0 || m.to > end - r.zero).for_each(|m| m.to = end - r.zero);
+    });
     app.dests.wake.ring();
     tracing::info!("the show is over");
     Ok(())
@@ -401,6 +503,21 @@ pub fn finish(app: &App, most: Duration) {
     }
 }
 
+/// Les tournages du journaliste qui attendent d'être validés, et celui qui se fabrique.
+pub fn review(app: &App) -> Vec<Value> {
+    let l = app.takes.list.lock().unwrap();
+    let making = app.making.lock().unwrap();
+    l.iter()
+        .filter(|t| t.guided && t.end > 0)
+        .take(12)
+        .map(|t| {
+            let ready = t.items.iter().any(|i| i.kind == "pgm" && !i.busy && i.size > 0);
+            json!({ "id": t.id, "name": t.name, "show": t.show, "at": t.at, "end": t.end, "ready": ready,
+                "state": t.made.state, "error": t.made.error, "progress": making.get(&t.id) })
+        })
+        .collect()
+}
+
 /// Ce que la page montre du tournage.
 pub fn view(app: &App) -> Value {
     let r = app.roll.lock().unwrap();
@@ -415,7 +532,9 @@ pub fn view(app: &App) -> Value {
             json!({ "name": i.name, "kind": i.kind, "ok": i.busy, "error": i.error, "lost": lost })
         })
         .collect();
-    json!({ "at": r.at, "show": r.show, "by": r.by, "files": files })
+    let marks: Vec<Value> =
+        t.iter().flat_map(|t| &t.marks).map(|m| json!({ "kind": m.kind, "from": m.from })).collect();
+    json!({ "id": r.id, "at": r.at, "zero": r.zero, "live": screen::is_live(app, r.live, app.config().current()), "guided": r.live.is_some(), "show": r.show, "by": r.by, "files": files, "marks": marks })
 }
 
 /// Copie un fichier sur un serveur du Core, et le suit.

@@ -5,14 +5,18 @@ import '@strata/ui/styles.css';
 import './studio.css';
 import { ContextMenuHost, DialogHost, Toasts, installEscape, installTooltips, setLang } from '@strata/ui';
 import { App } from './App';
+import { Stage } from './guide/Stage';
 
 setLang('fr');
 installTooltips();
 installEscape();
 
+// L'écran du plateau : la même page, sans session, à son adresse.
+const code = location.pathname.match(/^\/e\/(\w+)\/?$/)?.[1];
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {code ? <Stage code={code} /> : <App />}
     <Toasts />
     <DialogHost />
     <ContextMenuHost />

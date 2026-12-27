@@ -3,17 +3,22 @@
 //! le Routage, choisit le plan d'après qui parle, écrit le programme dans MXL, et enregistre.
 mod api;
 mod core;
+mod day;
 mod dests;
 mod director;
 mod dress;
 mod engine;
 mod feeds;
+mod finish;
+mod guide;
 mod key;
 mod live;
 mod mix;
 mod model;
 mod rec;
 mod scale;
+mod screen;
+mod speech;
 mod strata;
 mod takes;
 mod user;
@@ -27,7 +32,7 @@ use axum::{
 use model::Config;
 use serde_json::Value;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -92,6 +97,14 @@ pub struct App {
     pub dests: dests::Dests,
     pub takes: takes::Takes,
     pub roll: Mutex<Option<takes::Roll>>,
+    /// Les émissions en train d'être fabriquées (%).
+    pub making: Mutex<HashMap<String, u8>>,
+    pub guide: Mutex<guide::Guide>,
+    pub speech: speech::Speech,
+    /// Ce qu'a dit chaque micro (l'entrée, le canal).
+    pub ears: Mutex<HashMap<(String, u8), guide::Tape>>,
+    /// Les émissions du jour dans Newsroom.
+    pub day: RwLock<HashMap<String, day::Slot>>,
     /// Ce que le Core donne : les profils, les serveurs de fichiers, le disque plein, le serveur trop chargé.
     pub profiles: RwLock<Vec<Value>>,
     pub servers: RwLock<Vec<Value>>,
@@ -119,6 +132,11 @@ impl App {
             dests: Default::default(),
             takes: takes::Takes::open(takes),
             roll: Default::default(),
+            making: Default::default(),
+            guide: Default::default(),
+            speech: Default::default(),
+            ears: Default::default(),
+            day: Default::default(),
             profiles: Default::default(),
             servers: Default::default(),
             full: Default::default(),
@@ -219,9 +237,12 @@ fn follow(app: &Arc<App>) {
             let of = |i: &model::Input| l.iter().find(|s| s.key == i.source);
             let mut want: Vec<_> = c.inputs.iter().filter_map(|i| Some((i.id.clone(), of(i)?.clone()))).collect();
             // Le programme se regarde et s'écoute comme une source.
-            let flow = mix::flow("pgm");
-            let pgm = core::Source { audio: vec![format!("{flow}/audio")], video: Some(flow), ..Default::default() };
-            want.push(("pgm".into(), pgm));
+            for (k, _) in dests::CHANNELS {
+                let flow = mix::flow(k);
+                let ours =
+                    core::Source { audio: vec![format!("{flow}/audio")], video: Some(flow), ..Default::default() };
+                want.push((k.into(), ours));
+            }
             app.feeds.follow(app, want);
             if c.inputs.iter().any(|i| of(i).is_some_and(|s| !s.name.is_empty() && s.name != i.name)) {
                 let _ = app.change(|c| {
@@ -247,11 +268,21 @@ fn follow(app: &Arc<App>) {
                 let list = |k: &str| r[k].as_array().cloned().unwrap_or_default();
                 *app.profiles.write().unwrap() = list("profiles");
                 *app.servers.write().unwrap() = list("sends");
+                app.speech.set(&r["ai"][speech::NEED]);
                 if let Some(f) = r["storage"]["recordings"]["full"].as_bool() {
                     *app.full.lock().unwrap() = f;
                 }
             }
             *app.busy.lock().unwrap() = app.core.busy();
+        }
+        if n.is_multiple_of(7) {
+            // Une réponse manquée n'efface pas le jour.
+            if let Some(d) = day::read(app, &app.config().shows) {
+                *app.day.write().unwrap() = d;
+            }
+        }
+        if !app.rolling() {
+            app.ears.lock().unwrap().clear();
         }
         n = n.wrapping_add(1);
         app.wake.wait(Duration::from_secs(3));
@@ -302,7 +333,7 @@ fn takes_dir(core: &core::Core, data: &Path) -> PathBuf {
 }
 
 pub fn router(app: Arc<App>) -> Router {
-    Router::new().merge(strata::routes()).merge(api::routes()).fallback(web).with_state(app)
+    Router::new().merge(strata::routes()).merge(api::routes()).merge(screen::routes()).fallback(web).with_state(app)
 }
 
 #[tokio::main]
@@ -332,12 +363,14 @@ async fn main() {
         std::thread::Builder::new().name(name.into()).spawn(move || f(&a)).expect("a thread");
     };
     app.cut_short();
+    screen::ready(&app);
     thread("std-suivi", Box::new(follow));
     thread("std-programme", Box::new(mix::run));
     thread("std-regie", Box::new(engine::run));
     thread("std-son", Box::new(|a| feeds::listen(a)));
     thread("std-vues", Box::new(|a| live::sources(a)));
     thread("std-sorties", Box::new(|a| dests::run(a)));
+    thread("std-parole", Box::new(speech::run));
     let listener = match tokio::net::TcpListener::bind(&bind).await {
         Ok(l) => l,
         Err(e) => {

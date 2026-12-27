@@ -1,14 +1,14 @@
 // Préparer : qui est à table et avec quelle caméra, ce qui s'enregistre et se diffuse ; puis vérifier et lancer.
 import { useEffect, useState } from 'react';
 import { Dropdown, Modal, Switch, confirmDialog, openContextMenu, promptDialog, type MenuEntry } from '@strata/ui';
-import { Check, ChevronDown, Clapperboard, Layers, Mic, Pencil, Play, Plus, Trash2, TriangleAlert } from 'lucide-react';
+import { Check, ChevronDown, Clapperboard, Layers, Mic, Pencil, Play, Plus, Server, Trash2, TriangleAlert } from 'lucide-react';
 import { api, report } from './api';
 import type { Props } from './App';
 import { Box, Face, Picture, Vu, first, frames, hasPicture, named, short } from './bits';
 import type { Dress, Person, Show, State } from './types';
 import { day } from './util';
 
-const NEW: Person = { id: '', name: '', role: '', host: false, remote: false, cam: '', mic: '', channel: 0 };
+const NEW: Person = { id: '', name: '', role: '', host: false, remote: false, cam: '', mic: '', channel: 0, invite: '' };
 
 function PersonDialog({ w, s, p, save, onClose }: { w: State; s: Show; p: Person; save: (l: Person[]) => Promise<boolean>; onClose: () => void }) {
   const [v, setV] = useState(p);
@@ -44,7 +44,7 @@ function PersonDialog({ w, s, p, save, onClose }: { w: State; s: Show; p: Person
   );
 }
 
-function ShowDialog({ w, onClose }: { w: State; onClose: () => void }) {
+export function ShowDialog({ w, onClose }: { w: State; onClose: () => void }) {
   const [name, setName] = useState('');
   const [like, setLike] = useState(w.show?.id ?? '');
   const add = () => name.trim() && api('POST', '/api/shows', { name, like }).then(onClose, report);
@@ -70,6 +70,21 @@ function DressDialog({ w, s, onClose }: { w: State; s: Show; onClose: () => void
       <div className="mdl">
         <div className="fl"><span>Image de Graphics</span>{src.length ? <Dropdown value={v.input} options={[{ value: '', label: 'Aucune' }, ...src.map((i) => ({ value: i.id, label: i.name }))]} onChange={(input) => setV({ ...v, input })} /> : <span className="muted">À relier à Studio dans le Routage</span>}</div>
         <div className="fl"><span>Bandeau des noms</span>{items === null ? <span className="muted">Lecture de Graphics…</span> : items.length ? <Dropdown value={v.item} options={[{ value: '', label: 'Aucun' }, ...items.map((i) => ({ value: i.id, label: i.name }))]} onChange={(item) => setV({ ...v, item, names: !!item })} /> : <span className="muted">{error ? 'Graphics ne répond pas, ou n’est pas ouvert à ton groupe' : 'Aucun habillage avec un texte dans les projets chargés'}</span>}</div>
+      </div>
+    </Modal>
+  );
+}
+
+function CopyDialog({ w, s, onClose }: { w: State; s: Show; onClose: () => void }) {
+  const [v, setV] = useState(s.copy);
+  const save = () => api('PATCH', `/api/shows/${s.id}`, { copy: v }).then(onClose, report);
+  return (
+    <Modal title="Copie automatique" onClose={onClose} onSubmit={save} footer={<><span className="sp" /><button type="button" className="btn" onClick={onClose}>Annuler</button><button type="button" className="btn pri" onClick={save}>Enregistrer</button></>}>
+      <div className="mdl">
+        <div className="fl"><span>Serveur</span><Dropdown value={v.server} options={[{ value: '', label: 'Aucun' }, ...w.servers.map((x) => ({ value: x.id, label: x.name }))]} onChange={(server) => setV({ ...v, server })} /></div>
+        {v.server && <><div className="fl"><span>Dossier</span><input className="inp" value={v.dir} placeholder="À la racine" onChange={(e) => setV({ ...v, dir: e.target.value })} /></div>
+          <Switch checked={v.all} onChange={(all) => setV({ ...v, all })} label="Copier aussi chaque caméra et chaque micro" /></>}
+        <p className="muted">Quand l’émission est validée : l’émission montée et ses extraits.</p>
       </div>
     </Modal>
   );
@@ -109,6 +124,7 @@ export function Prepare({ w, can, airs, run }: Props) {
   const [person, setPerson] = useState<Person | null>(null);
   const [fresh, setFresh] = useState(false);
   const [dress, setDress] = useState(false);
+  const [copy, setCopy] = useState(false);
   const free = !w.roll;
   const shows = can('studio.shows') && free;
   const rename = async () => {
@@ -149,7 +165,7 @@ export function Prepare({ w, can, airs, run }: Props) {
     [n(used.length, 'caméra'), !used.length ? 'À relier dans le Routage' : dark.length ? `Pas d’image : ${dark.map((c) => named(w, c)).join(', ')}` : 'Prêtes', used.length > 0 && !dark.length],
     [n(mics.length, 'micro'), deaf.length ? `Sans micro : ${deaf.map(first).join(', ')}` : mics.length ? 'Prêts' : 'Personne à table', mics.length > 0 && !deaf.length],
     ...(s.dress.on ? [['Habillage', gfx ? (gfx.ok ? 'Prêt' : 'Pas de signal') : 'Non relié', !!gfx?.ok] as [string, string, boolean]] : []),
-    ...w.outputs.filter((o) => !o.enabled && (!o.cast || s.send.includes(o.id))).map((o) => [o.name, 'Sortie coupée', false] as [string, string, boolean]),
+    ...w.outputs.filter((o) => !o.enabled && !o.cast).map((o) => [o.name, 'Sortie coupée', false] as [string, string, boolean]),
     ...(s.record.length ? [['Espace disque', w.disk.full ? 'Plein' : h === null ? '' : h < 1 ? 'Moins d’une heure' : `${Math.floor(h) >= 100 ? 'Plus de 100' : Math.floor(h)} h`, !w.disk.full && (h === null || h >= 3)] as [string, string, boolean]] : []),
     ...(w.disk.busy ? [['Serveur', 'Très chargé', false] as [string, string, boolean]] : []),
   ];
@@ -175,6 +191,7 @@ export function Prepare({ w, can, airs, run }: Props) {
             </Box>
             <Box t="Enregistrer"><div className="chs">{RECORD.map(([k, l]) => <Chip key={k} on={s.record.includes(k)} off={!can('studio.record') || !free || (k === 'vertical' && !w.setup.vertical)} title={k === 'vertical' && !w.setup.vertical ? 'Demande un profil H.264 dans le Core' : undefined} onClick={() => void set({ record: flip(s.record, k) })}>{l}</Chip>)}</div></Box>
             <Box t="Diffuser">{casts.length ? <div className="chs">{casts.map((o) => <Chip key={o.id} on={s.send.includes(o.id)} off={!can('studio.broadcast')} title={o.channel === 'clean' ? 'Sans habillage' : undefined} onClick={() => void set({ send: flip(s.send, o.id) })}>{o.name}</Chip>)}</div> : <p className="muted pad">Aucune sortie réseau reliée au programme dans le Routage</p>}</Box>
+            {can('studio.files.send') && w.servers.length > 0 && <Box t="Copie automatique"><div className="chs"><Chip on={!!s.copy.server} icon={<Server size={14} />} onClick={() => setCopy(true)}>{w.servers.find((x) => x.id === s.copy.server)?.name ?? 'Choisir un serveur'}</Chip></div></Box>}
             <Box t="Habillage"><div className="chs">
               <Chip on={s.dress.on && !!gfx} off={!can('studio.dress')} icon={<Layers size={14} />} onClick={() => (gfx ? void set({ dress: { ...s.dress, on: !s.dress.on } }) : setDress(true))}>{gfx?.name ?? 'Choisir un habillage'}</Chip>
               {gfx && s.dress.on && <Chip on={s.dress.names} off={!can('studio.dress')} onClick={() => (s.dress.item ? void set({ dress: { ...s.dress, names: !s.dress.names } }) : setDress(true))}>Noms automatiques</Chip>}
@@ -190,6 +207,7 @@ export function Prepare({ w, can, airs, run }: Props) {
       </aside>
       {person && <PersonDialog key={person.id} w={w} s={s} p={person} save={(people) => set({ people })} onClose={() => setPerson(null)} />}
       {fresh && <ShowDialog w={w} onClose={() => setFresh(false)} />}
+      {copy && <CopyDialog w={w} s={s} onClose={() => setCopy(false)} />}
       {dress && <DressDialog w={w} s={s} onClose={() => setDress(false)} />}
     </>
   );

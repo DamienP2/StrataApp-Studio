@@ -13,6 +13,7 @@ use crate::{
     director::{Director, Pace, Set, Shot, Who},
     dress,
     feeds::flow_uuid,
+    guide,
     model::{Config, Show},
     now_ms,
     voice::{mono, rms, Ear, Voices, BLOCK},
@@ -64,7 +65,9 @@ impl Config {
     /// Les caméras de l'émission : ce qui a une image, sauf l'habillage et ce qu'on a écarté.
     pub fn cams<'a>(&'a self, s: &'a Show, video: impl Fn(&str) -> bool + 'a) -> impl Iterator<Item = &'a str> {
         let ids = self.inputs.iter().filter(|i| !i.source.starts_with("plugin/graphics/")).map(|i| i.id.as_str());
-        ids.filter(move |id| *id != s.dress.input && !s.off.iter().any(|o| o == id) && video(id))
+        // Une caméra qui ne cadre qu'une place libre ne montre qu'une chaise.
+        let chair = |id: &str| s.free.iter().any(|f| f.cam == id) && !s.people.iter().any(|p| p.cam == id);
+        ids.filter(move |id| *id != s.dress.input && !s.off.iter().any(|o| o == id) && !chair(id) && video(id))
     }
 }
 
@@ -168,8 +171,17 @@ pub fn run(app: &Arc<App>) {
                 }
                 heard.insert(&m.input, e.1.read(&mxl, start, BLOCK));
             }
-            let l: Vec<Option<f32>> =
-                mics.iter().map(|m| mono(heard.get(m.input.as_str())?, m.channel).map(|b| rms(&b))).collect();
+            let pcm: Vec<Option<Vec<f32>>> =
+                mics.iter().map(|m| mono(heard.get(m.input.as_str())?, m.channel)).collect();
+            let l: Vec<Option<f32>> = pcm.iter().map(|b| b.as_deref().map(rms)).collect();
+            // De quoi écrire la question à reprendre.
+            if app.speech.ready() && app.rolling() {
+                let end = now_ms() - (tick - t) as i64 * 20 - LATE_NS as i64 / 1_000_000;
+                let mut tapes = app.ears.lock().unwrap();
+                for (m, b) in mics.iter().zip(&pcm) {
+                    tapes.entry((m.input.clone(), m.channel)).or_default().push(b.as_deref(), BLOCK, end);
+                }
+            }
             speaking = v.push(&l);
             let mut a = app.air.lock().unwrap();
             for (m, l) in mics.iter().zip(&l) {
@@ -277,6 +289,8 @@ fn step(
     }
     a.talk.retain(|id, _| s.people.iter().any(|p| p.id == *id));
     a.voices = on;
+    drop(a);
+    guide::tick(app, s, now);
 }
 
 #[cfg(test)]

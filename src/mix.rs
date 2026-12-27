@@ -44,6 +44,9 @@ pub struct Out {
     tall: Mutex<Option<SyncSender<Shot>>>,
     /// Il sort des images.
     pub alive: AtomicBool,
+    /// L'image d'attente au format du programme (et de quoi elle est faite) ; montrée maintenant.
+    still: Mutex<Option<(String, Arc<Vec<u8>>)>>,
+    held: AtomicBool,
 }
 
 impl Out {
@@ -51,6 +54,29 @@ impl Out {
         let (tx, rx) = sync_channel(SPARE);
         *self.tall.lock().unwrap() = Some(tx);
         rx
+    }
+
+    /// Prépare l'image d'attente : celle des réglages, sinon un fond neutre.
+    pub fn prepare(&self, app: &App) -> Result<(), String> {
+        let v = self.video.lock().unwrap().ok_or("no camera has a picture")?;
+        let file = still(&app.data_dir);
+        let when = file.metadata().and_then(|m| m.modified()).ok();
+        let key = format!("{}x{} {when:?}", v.width, v.height);
+        if self.still.lock().unwrap().as_ref().is_some_and(|s| s.0 == key) {
+            return Ok(());
+        }
+        let own = when.and_then(|_| drawn(&file, &v).inspect_err(|e| tracing::warn!("WARN the hold image: {e}")).ok());
+        *self.still.lock().unwrap() = Some((key, Arc::new(own.unwrap_or_else(|| neutral(&v)))));
+        Ok(())
+    }
+
+    pub fn hold(&self, on: bool) {
+        self.held.store(on, Ordering::SeqCst);
+    }
+
+    fn holding(&self) -> Option<Arc<Vec<u8>>> {
+        let s = self.held.load(Ordering::SeqCst).then(|| self.still.lock().unwrap().clone())?;
+        s.map(|s| s.1)
     }
 
     pub fn no_tall(&self) {
@@ -67,6 +93,38 @@ fn black(v: &Video) -> Vec<u8> {
     let mut one = vec![0u8; strata_mxl::v210_stride(v.width)];
     strata_mxl::uyvy_to_v210(&row, &mut one, v.width as usize);
     one.repeat(v.height as usize)
+}
+
+/// Le fichier de l'image d'attente.
+pub fn still(data: &std::path::Path) -> std::path::PathBuf {
+    data.join("attente.png")
+}
+
+/// Une image du disque, au format du programme.
+fn drawn(file: &std::path::Path, v: &Video) -> Result<Vec<u8>, String> {
+    let (w, h) = (v.width, v.height);
+    let vf = format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},format=yuv422p10le");
+    let o = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-f", "image2", "-c:v", "png", "-i"])
+        .arg(file)
+        .args(["-vf", &vf, "-frames:v", "1", "-c:v", "v210", "-f", "rawvideo", "pipe:1"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if o.stdout.len() != frame(v) {
+        return Err(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("not a picture").to_string());
+    }
+    Ok(o.stdout)
+}
+
+/// Un fond bleu nuit, un peu plus clair en haut.
+fn neutral(v: &Video) -> Vec<u8> {
+    let (w, h) = (v.width as usize, v.height as usize);
+    let mut out = vec![0u8; frame(v)];
+    for (y, l) in out.chunks_mut(strata_mxl::v210_stride(v.width)).enumerate() {
+        let luma = (44 - y * 22 / h.max(1)) as u8;
+        strata_mxl::uyvy_to_v210(&[138, luma, 124, luma].repeat(w / 2), l, w);
+    }
+    out
 }
 
 /// « 1080i50 ».
@@ -155,8 +213,11 @@ fn grab(r: &VideoReader, t: u64, v: &Video, raw: &mut Vec<u8>, out: &mut Vec<u8>
 
 /// Le format du programme : celui de la première caméra de l'émission qui a une image.
 fn format(app: &App, mxl: &Mxl, s: &Show) -> Option<Video> {
-    app.cams(s).iter().find_map(|id| {
-        let f = app.feeds.get(id)?;
+    // Personne à table : n'importe quelle caméra reliée donne le format.
+    let c = app.config();
+    let rest = c.inputs.iter().filter(|i| !i.source.starts_with("plugin/graphics/")).map(|i| i.id.clone());
+    app.cams(s).into_iter().chain(rest).find_map(|id| {
+        let f = app.feeds.get(&id)?;
         let id = f.source.video.as_deref().and_then(flow_uuid)?;
         mxl.is_active(id).then(|| mxl.video_of(id)).flatten()
     })
@@ -294,11 +355,18 @@ pub fn run(app: &Arc<App>) {
             // Plus rien depuis une seconde : du noir, pas une image figée.
             clean = black(&v);
         }
+        // L'image d'attente : le plateau est caché, l'habillage aussi.
+        let hold = app.out.holding().filter(|h| h.len() == frame(&v));
+        if let Some(h) = &hold {
+            clean.copy_from_slice(h);
+            last_ok = now_ms();
+        }
+        let on = if hold.is_some() { String::new() } else { on };
         tall(app, s, &on, at, &v, &clean, &mut raw, &mut other, &mut picture);
         // L'habillage : l'image de Graphics et sa transparence, au même instant.
         pgm.clear();
         pgm.extend_from_slice(&clean);
-        if s.dress.on && !s.dress.input.is_empty() {
+        if hold.is_none() && s.dress.on && !s.dress.input.is_empty() {
             dress(app, &mxl, &s.dress.input, t, &v, (&mut raw, &mut fill, &mut keyb), &mut pgm);
         }
         let stride = strata_mxl::v210_stride(v.width);
@@ -313,7 +381,10 @@ pub fn run(app: &Arc<App>) {
         let (num, den) = o.pgm.grain_rate();
         let sample = |i: u64| (i as u128 * 48_000 * den as u128 / num.max(1) as u128) as u64;
         let (from, to) = (sample(at), sample(at + 1 + v.interlaced as u64));
-        let pcm = sound(app, &mxl, &c, s, &mut ears, &mut mix, from, (to - from) as usize);
+        let mut pcm = sound(app, &mxl, &c, s, &mut ears, &mut mix, from, (to - from) as usize);
+        if hold.is_some() {
+            pcm.fill(0.0);
+        }
         for w in o.sound.iter_mut().flatten() {
             let _ = w.write_at(from, &pcm);
         }
@@ -337,7 +408,7 @@ fn tall(
 ) {
     let mut tx = app.out.tall.lock().unwrap();
     let Some(to) = tx.as_ref() else { return };
-    let cam = tall_cam(app, s, on);
+    let cam = if on.is_empty() { String::new() } else { tall_cam(app, s, on) };
     let b = if cam != on && picture(&cam, raw, other) { &other[..] } else { clean };
     if b.len() == frame(v) {
         // Un encodeur en retard en manque une : il répète la précédente.
@@ -465,6 +536,25 @@ mod tests {
             1920,
         );
         assert_eq!(&back[..4], [100, 90, 140, 90]);
+    }
+
+    #[test]
+    fn the_hold_image() {
+        let d = std::env::temp_dir().join(format!("studio-{}", crate::new_id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = still(&d);
+        assert!(drawn(&f, &HD).is_err() && neutral(&HD).len() == frame(&HD));
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "color=white:s=400x400", "-frames:v", "1"])
+            .arg(&f)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let b = drawn(&f, &HD).unwrap();
+        let mut row = vec![0u8; 3840];
+        strata_mxl::v210_to_uyvy(&b[..strata_mxl::v210_stride(1920)], &mut row, 1920);
+        assert!(row[1] > 230 && row[0].abs_diff(128) < 3);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

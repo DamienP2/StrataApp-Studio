@@ -24,6 +24,9 @@ jpeg-encoder = { version = "0.7", features = ["simd"] }
 ureq = { version = "3", default-features = false, features = ["json"] }
 jiff = "0.2"
 libc = "0.2"
+# Le modèle de parole du Core, sur l'ONNX Runtime qu'il installe (rien n'est embarqué).
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "load-dynamic", "api-20"] }
+libloading = "0.9"
 tower-http = { version = "0.6", features = ["fs"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 

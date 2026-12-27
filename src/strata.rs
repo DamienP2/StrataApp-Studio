@@ -11,9 +11,9 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::{
-    bad, dests, mix,
+    bad, blocking, dests, mix,
     model::{Config, Input},
-    takes,
+    speech, takes,
     user::User,
     ApiResult, App,
 };
@@ -27,6 +27,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/strata/live", get(live))
         .route("/strata/storage/recordings", get(usage))
         .route("/strata/storage/full", post(full))
+        .route("/strata/ai", post(ai))
+        .route("/strata/ai/test", post(ai_test))
 }
 
 async fn access() -> Json<Value> {
@@ -134,6 +136,18 @@ async fn full(State(s): State<Arc<App>>, Json(b): Json<Value>) -> StatusCode {
         }
     }
     StatusCode::NO_CONTENT
+}
+
+/// Le modèle de parole choisi dans le Core a changé.
+async fn ai(State(s): State<Arc<App>>, Json(b): Json<Value>) -> StatusCode {
+    if b["need"].as_str().is_none_or(|n| n == speech::NEED) {
+        s.speech.set(&b);
+    }
+    StatusCode::OK
+}
+
+async fn ai_test(Json(b): Json<Value>) -> ApiResult<Json<Value>> {
+    Ok(Json(blocking(move || speech::test(&b)).await?))
 }
 
 async fn usage(State(s): State<Arc<App>>) -> Json<Value> {

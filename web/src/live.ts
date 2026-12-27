@@ -107,11 +107,11 @@ export function listen(id: string | null) {
 
 let started = false;
 
-export function connect() {
+export function connect(path = '/api/live') {
   if (started) return;
   started = true;
   const open = () => {
-    const w = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/live`);
+    const w = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}`);
     w.binaryType = 'arraybuffer';
     ws = w;
     w.onopen = ask;

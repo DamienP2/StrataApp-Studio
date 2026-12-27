@@ -117,8 +117,24 @@ fn filter(p: &Value, v: &Video, tall: bool) -> String {
     f.join(",")
 }
 
+/// Un fichier déjà à ce profil, monté : la taille et l'entrelacement restent les siens.
+pub fn again(p: &Value) -> String {
+    let (w, h) = size(p);
+    match still(p) {
+        true => format!("bwdif=mode=send_frame:deint=interlaced,scale={w}:{h}"),
+        false => format!("setfield=tff,scale={w}:{h}:interl=1"),
+    }
+}
+
+/// Un extrait vertical ; `wide` : tiré du milieu d'une image large.
+pub fn again_tall(p: &Value, wide: bool) -> String {
+    let (w, h) = size(p);
+    let crop = if wide { "crop=trunc(ih*9/32)*2:ih," } else { "" };
+    format!("bwdif=mode=send_frame:deint=interlaced,{crop}scale={}:{},setsar=1", w.min(h), w.max(h))
+}
+
 /// Les réglages du profil, sans son filtre ; un MP4 ou un MOV en fragments, lisible même coupé net.
-fn output(p: &Value) -> Vec<String> {
+pub fn output(p: &Value) -> Vec<String> {
     let mut l = p["ffmpeg"].as_array().into_iter().flatten().filter_map(Value::as_str).peekable();
     let mut o: Vec<String> = Vec::new();
     while let Some(a) = l.next() {
@@ -394,8 +410,25 @@ fn black(v: &Video) -> Vec<u8> {
     l.repeat(v.height as usize)
 }
 
+/// Ce qu'un encodeur peut avoir de retard sans perdre le son : dix minutes. Le son se lit à son heure, quoi que fasse
+/// l'encodeur : MXL n'en garde que quelques secondes.
+const AHEAD: usize = 30_000;
+
+/// Écrit plus tard, sans attendre l'encodeur.
+struct Later(SyncSender<Vec<u8>>);
+
+impl Write for Later {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.send(b.to_vec()).map(|()| b.len()).map_err(|_| std::io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Le son, par blocs de 20 ms, du même instant au même instant.
-fn sounds(mxl: &Mxl, s: &Snd, from: u64, job: &Job, to: &mut File) -> std::io::Result<()> {
+fn sounds(mxl: &Mxl, s: &Snd, from: u64, job: &Job, to: &mut impl Write) -> std::io::Result<()> {
     const LEN: usize = 960;
     let ns = |i: u64| (i as u128 * 1_000_000_000 / 48_000) as u64;
     let mut ear = Ear::new(&s.0);
@@ -431,7 +464,7 @@ fn sounds(mxl: &Mxl, s: &Snd, from: u64, job: &Job, to: &mut File) -> std::io::R
 }
 
 /// Un MP4 en fragments devient un MP4 ordinaire, sans rien recompresser.
-fn tidy(file: &Path) -> Result<(), String> {
+pub fn tidy(file: &Path) -> Result<(), String> {
     if file.extension().is_none_or(|e| e != "mp4") {
         return Ok(());
     }
@@ -484,7 +517,9 @@ pub fn start(
         std::thread::scope(|s| {
             let (j, m) = (&*j, &*m);
             if let (Some(mut to), Some(snd)) = (second, snd.as_ref()) {
-                s.spawn(move || drop(sounds(m, snd, from, j, &mut to)));
+                let (tx, rx) = sync_channel(AHEAD);
+                s.spawn(move || drop(sounds(m, snd, from, j, &mut Later(tx))));
+                s.spawn(move || drop(rx.iter().try_for_each(|b: Vec<u8>| to.write_all(&b))));
             }
             let _ = match (&pic, &snd) {
                 (Some(Pic::Flow(f, v, late)), _) => {

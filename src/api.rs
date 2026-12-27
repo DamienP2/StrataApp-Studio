@@ -21,9 +21,9 @@ use tower_http::services::ServeFile;
 use crate::{
     bad, blocking,
     core::Hand,
-    dests, dress, engine, live, mix,
-    model::{clean, Config, Show, RECORDS},
-    new_id, now_ms, rec, takes,
+    dests, dress, engine, finish, guide, live, mix,
+    model::{clean, Config, Input, Person, Show, RECORDS},
+    new_id, now_ms, rec, screen, takes,
     user::{self, User},
     ApiResult, App,
 };
@@ -41,9 +41,24 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/setup", patch(setup))
         .route("/api/dress", get(items))
         .route("/api/takes", get(list))
-        .route("/api/takes/{id}", delete(remove))
+        .route("/api/guide/now", post(improvise))
+        .route("/api/guide/test", post(try_out))
+        .route("/api/guide/count", post(count).delete(uncount))
+        .route("/api/guide/mark", post(note))
+        .route("/api/guide/redo", delete(undo))
+        .route("/api/guide/hold", post(hold))
+        .route("/api/shows/{id}/invites", post(invite))
+        .route("/api/shows/{id}/invites/{person}", get(link).delete(uninvite))
+        .route("/api/screen", get(address).post(readdress))
+        .route("/api/still", get(still).put(set_still).delete(drop_still))
+        .route("/api/takes/{id}", get(one).delete(remove))
+        .route("/api/takes/{id}/wave", get(wave))
+        .route("/api/takes/{id}/marks/{mark}", patch(remark))
+        .route("/api/takes/{id}/finish", post(finish))
         .route("/api/takes/{id}/send", post(send))
         .route("/api/takes/{id}/{item}/{what}", get(file))
+        // L'image d'attente est une photo.
+        .layer(axum::extract::DefaultBodyLimit::max(24 << 20))
 }
 
 fn gone() -> (StatusCode, String) {
@@ -97,7 +112,8 @@ fn view(app: &App) -> Value {
     let v = *app.out.video.lock().unwrap();
     json!({
         "inputs": inputs,
-        "shows": c.shows.iter().map(|s| json!({ "id": s.id, "name": s.name, "last": s.last })).collect::<Vec<_>>(),
+        "shows": c.shows.iter().map(|s| json!({ "id": s.id, "name": s.name, "last": s.last, "minutes": s.minutes, "quick": s.quick,
+            "people": s.people.iter().map(|p| &p.name).collect::<Vec<_>>(), "cam": s.people.first().map(|p| &p.cam) })).collect::<Vec<_>>(),
         "show": show,
         "cams": show.map(|s| app.cams(s)),
         "air": air,
@@ -109,6 +125,12 @@ fn view(app: &App) -> Value {
             "videos": named("video"), "audios": named("audio"), "vertical": rec::upright(&all, &c.video).is_some() },
         "servers": app.servers.read().unwrap().iter().map(|s| json!({ "id": s["id"], "name": s["name"] })).collect::<Vec<_>>(),
         "told": *app.told.lock().unwrap(),
+        "guide": guide::view(app),
+        "next": show.and_then(|s| screen::next(app, s)),
+        "day": *app.day.read().unwrap(),
+        "known": c.known.iter().take(120).collect::<Vec<_>>(),
+        "casts": show.map(|s| dests::casts(app, s).into_iter().map(|d| d.1).collect::<Vec<_>>()),
+        "review": takes::review(app),
         "zone": app.zone.read().unwrap().iana_name(),
     })
 }
@@ -152,12 +174,16 @@ async fn run(State(s): State<Arc<App>>, me: User, Json(b): Json<Run>) -> ApiResu
     me.need_air(user::RUN)?;
     blocking(move || {
         if !b.on {
-            return takes::stop(&s);
+            takes::stop(&s)?;
+            if s.dests.ahead.load(Ordering::SeqCst) {
+                guide::tail(&s);
+            }
+            return Ok(());
         }
         if !b.force && s.core.busy() {
             return Err("the server is busy".into());
         }
-        takes::start(&s, &hand(&me), &me.display)
+        takes::start(&s, &hand(&me), &me.display, None)
     })
     .await?
     .map_err(|e| (StatusCode::CONFLICT, e))?;
@@ -241,10 +267,11 @@ async fn drop_show(State(s): State<Arc<App>>, me: User, Path(id): Path<String>) 
 fn right(k: &str) -> Option<&'static str> {
     Some(match k {
         "name" => user::SHOWS,
-        "people" | "off" | "sound" => user::PEOPLE,
+        "people" | "free" | "minutes" | "off" | "sound" => user::PEOPLE,
         "pace" | "manual" => user::PACE,
         "record" => user::RECORD,
         "send" => user::SEND,
+        "copy" => user::EXPORT,
         "dress" => user::DRESS,
         _ => return None,
     })
@@ -256,7 +283,7 @@ fn fix(s: &mut Show) -> Result<(), String> {
     if s.name.is_empty() {
         return Err("a name is needed".into());
     }
-    if s.people.len() > 16 || s.send.len() > 50 || s.off.len() > 64 {
+    if s.people.len() > 16 || s.free.len() > 16 || s.send.len() > 50 || s.off.len() > 64 {
         return Err("this is too many".into());
     }
     for p in &mut s.people {
@@ -268,6 +295,8 @@ fn fix(s: &mut Show) -> Result<(), String> {
             p.mic = p.cam.clone();
         }
     }
+    s.minutes = s.minutes.clamp(1, 600);
+    s.copy.dir = takes::clean_dir(&s.copy.dir)?;
     if !["calm", "normal", "fast"].contains(&s.pace.as_str()) {
         s.pace = "normal".into();
     }
@@ -347,6 +376,297 @@ async fn list(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "takes": l })))
 }
 
+/// À l'improviste : un tournage prêt à partir, sans émission préparée.
+async fn improvise(State(s): State<Arc<App>>, me: User) -> ApiResult<StatusCode> {
+    me.need(user::RUN)?;
+    free(&s)?;
+    let signal = s.air.lock().unwrap().signal.clone();
+    let seen = |i: &&Input| signal.contains(&i.id);
+    let has = |i: &Input| s.feeds.get(&i.id).map(|f| (f.source.video.is_some(), !f.source.audio.is_empty()));
+    let c = s.config();
+    let cams = c.inputs.iter().filter(|i| !i.source.starts_with("plugin/graphics/"));
+    let faces: Vec<String> =
+        cams.clone().filter(seen).filter(|i| has(i) == Some((true, true))).map(|i| i.id.clone()).collect();
+    let sound = cams.clone().find(|i| has(i) == Some((false, true))).map(|i| i.id.clone());
+    s.change(|c| {
+        c.improvise(&faces, sound);
+        Ok(())
+    })?;
+    *s.guide.lock().unwrap() = Default::default();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Une personne s'essaie (vide : plus personne).
+#[derive(Deserialize)]
+struct Who {
+    #[serde(default)]
+    who: String,
+}
+
+async fn try_out(State(s): State<Arc<App>>, me: User, Json(b): Json<Who>) -> ApiResult<StatusCode> {
+    me.need(user::PEOPLE)?;
+    let mut g = s.guide.lock().unwrap();
+    // L'écran du plateau revient au tournage du jour.
+    g.ended = 0;
+    if !b.who.is_empty() && g.tests.get(&b.who).is_none_or(|t| t.state != "ok") {
+        g.tests.insert(b.who.clone(), guide::Test::fresh());
+    }
+    g.who = b.who;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Go {
+    #[serde(default)]
+    live: bool,
+    #[serde(default)]
+    force: bool,
+}
+
+fn clash(e: String) -> (StatusCode, String) {
+    (StatusCode::CONFLICT, e)
+}
+
+async fn count(State(s): State<Arc<App>>, me: User, Json(b): Json<Go>) -> ApiResult<StatusCode> {
+    me.need_air(user::RUN)?;
+    blocking(move || {
+        if !b.force && s.core.busy() {
+            return Err("the server is busy".into());
+        }
+        guide::count(&s, hand(&me), me.display.clone(), b.live)
+    })
+    .await?
+    .map_err(clash)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn uncount(State(s): State<Arc<App>>, me: User) -> ApiResult<StatusCode> {
+    me.need_air(user::RUN)?;
+    if s.rolling() {
+        return Err(clash("it is already running".into()));
+    }
+    guide::uncount(&s);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Note {
+    /// `redo` ou `good`.
+    kind: String,
+}
+
+async fn note(State(s): State<Arc<App>>, me: User, Json(b): Json<Note>) -> ApiResult<StatusCode> {
+    me.need(user::REDO)?;
+    if !["redo", "good"].contains(&b.kind.as_str()) {
+        return Err(bad("this setting is not valid"));
+    }
+    blocking(move || guide::mark(&s, &b.kind)).await?.map_err(clash)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn undo(State(s): State<Arc<App>>, me: User) -> ApiResult<StatusCode> {
+    me.need(user::REDO)?;
+    guide::undo(&s).map_err(clash)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn hold(State(s): State<Arc<App>>, me: User, Json(b): Json<Run>) -> ApiResult<StatusCode> {
+    me.need_air(user::HOLD)?;
+    blocking(move || guide::hold(&s, b.on)).await?.map_err(clash)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Guest {
+    name: String,
+    #[serde(default)]
+    role: String,
+}
+
+fn call(e: crate::core::No) -> (StatusCode, String) {
+    let code = if e.0 == 403 { StatusCode::FORBIDDEN } else { StatusCode::BAD_GATEWAY };
+    (code, format!("Call : {}", if e.0 == 403 { "pas permis" } else { &e.1 }))
+}
+
+/// Un invité à distance : une invitation de Call, sur un de ses canaux reliés à Studio et encore libre.
+async fn invite(
+    State(s): State<Arc<App>>,
+    me: User,
+    Path(id): Path<String>,
+    Json(b): Json<Guest>,
+) -> ApiResult<Json<Value>> {
+    me.need(user::INVITE)?;
+    let (name, role) = (clean(&b.name, 60), clean(&b.role, 80));
+    if name.is_empty() {
+        return Err(bad("a name is needed"));
+    }
+    blocking(move || {
+        let c = s.config();
+        let x = c.shows.iter().find(|x| x.id == id).ok_or_else(gone)?;
+        let used = |i: &str| x.people.iter().any(|p| p.cam == i);
+        let canal = |i: &Input| i.source.strip_prefix("plugin/call/")?.split('/').next()?.parse::<u8>().ok();
+        let place = c.inputs.iter().filter(|i| !used(&i.id)).find_map(|i| Some((i.id.clone(), canal(i)?)));
+        let (input, n) = place.ok_or_else(|| bad("no call channel is free"))?;
+        let ask = json!({ "name": name, "role": role, "target": n, "show": x.name });
+        let v = s.core.ask("call", "POST", "/api/invites", Some(&ask), Some(&hand(&me))).map_err(call)?;
+        let p = Person {
+            id: new_id(),
+            name,
+            role,
+            remote: true,
+            cam: input.clone(),
+            mic: input,
+            invite: v["id"].as_str().unwrap_or("").into(),
+            ..Person::default()
+        };
+        let person = p.id.clone();
+        s.change(|c| {
+            let x = c.shows.iter_mut().find(|x| x.id == id).ok_or("this is no longer here")?;
+            x.people.push(p);
+            Ok(())
+        })?;
+        Ok(Json(json!({ "person": person, "link": v["link"] })))
+    })
+    .await?
+}
+
+fn invited(s: &App, show: &str, person: &str) -> ApiResult<Person> {
+    let c = s.config();
+    let p = c.shows.iter().find(|x| x.id == show).and_then(|x| x.people.iter().find(|p| p.id == person));
+    p.cloned().ok_or_else(gone)
+}
+
+/// Le lien d'un invité, pour le lui redonner.
+async fn link(State(s): State<Arc<App>>, me: User, Path((id, p)): Path<(String, String)>) -> ApiResult<Json<Value>> {
+    me.need(user::INVITE)?;
+    let p = invited(&s, &id, &p)?;
+    let path = format!("/api/invites/{}/link", crate::core::enc(&p.invite));
+    blocking(move || s.core.ask("call", "GET", &path, None, Some(&hand(&me))).map(Json).map_err(call)).await?
+}
+
+/// Il ne vient plus : son lien ne marche plus.
+async fn uninvite(State(s): State<Arc<App>>, me: User, Path((id, p)): Path<(String, String)>) -> ApiResult<StatusCode> {
+    me.need(user::INVITE)?;
+    let who = invited(&s, &id, &p)?;
+    blocking(move || {
+        if !who.invite.is_empty() {
+            let path = format!("/api/invites/{}/revoke", crate::core::enc(&who.invite));
+            match s.core.ask("call", "POST", &path, Some(&json!({})), Some(&hand(&me))) {
+                Err(e) if e.0 != 404 => return Err(call(e)),
+                _ => {}
+            }
+        }
+        s.change(|c| {
+            c.shows.iter_mut().filter(|x| x.id == id).for_each(|x| x.people.retain(|x| x.id != p));
+            Ok(())
+        })?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await?
+}
+
+async fn address(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
+    me.need(user::SETUP)?;
+    Ok(Json(json!({ "path": format!("/e/{}", s.config().screen), "still": mix::still(&s.data_dir).is_file() })))
+}
+
+/// Une nouvelle adresse : l'ancienne ne marche plus.
+async fn readdress(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
+    me.need(user::SETUP)?;
+    s.change(|c| {
+        c.screen = screen::code();
+        Ok(())
+    })?;
+    address(State(s), me).await
+}
+
+async fn still(State(s): State<Arc<App>>, _me: User, r: Request) -> Response {
+    serve(mix::still(&s.data_dir), r).await
+}
+
+/// L'image d'attente : un PNG ou un JPEG, gardé en 1920 × 1080.
+async fn set_still(State(s): State<Arc<App>>, me: User, b: axum::body::Bytes) -> ApiResult<StatusCode> {
+    me.need(user::SETUP)?;
+    let codec = match &b[..] {
+        [0x89, b'P', b'N', b'G', ..] => "png",
+        [0xFF, 0xD8, ..] => "mjpeg",
+        _ => return Err(bad("this is not a PNG or a JPEG picture")),
+    };
+    blocking(move || {
+        let (to, tmp) = (mix::still(&s.data_dir), s.data_dir.join("attente.new.png"));
+        let vf = "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1";
+        let mut p = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe", "-c:v", codec, "-i", "pipe:0"])
+            .args(["-vf", vf, "-frames:v", "1", "-pix_fmt", "rgb24"])
+            .arg(&tmp)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        if let Some(mut i) = p.stdin.take() {
+            let _ = std::io::Write::write_all(&mut i, &b);
+        }
+        if !p.wait().is_ok_and(|s| s.success()) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("this is not a PNG or a JPEG picture".to_string());
+        }
+        std::fs::rename(&tmp, &to).map_err(|e| e.to_string())
+    })
+    .await?
+    .map_err(|e| bad(&e))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn drop_still(State(s): State<Arc<App>>, me: User) -> ApiResult<StatusCode> {
+    me.need(user::SETUP)?;
+    let _ = std::fs::remove_file(mix::still(&s.data_dir));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn one(State(s): State<Arc<App>>, me: User, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    me.need(user::FILES)?;
+    Ok(Json(json!(s.takes.get(&id).ok_or_else(gone)?)))
+}
+
+async fn wave(State(s): State<Arc<App>>, me: User, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    me.need(user::FILES)?;
+    Ok(Json(blocking(move || finish::wave(&s, &id)).await?.map_err(clash)?))
+}
+
+#[derive(Deserialize)]
+struct Remark {
+    on: Option<bool>,
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
+/// Un passage remis ou retiré, une coupe déplacée.
+async fn remark(
+    State(s): State<Arc<App>>,
+    me: User,
+    Path((id, m)): Path<(String, String)>,
+    Json(b): Json<Remark>,
+) -> ApiResult<StatusCode> {
+    me.need(user::FINISH)?;
+    let t = s.takes.get(&id).ok_or_else(gone)?;
+    if t.end == 0 || t.made.state == "busy" {
+        return Err(clash("the show is already being made".into()));
+    }
+    s.takes.mark(&id, &m, |m| {
+        let (from, to) = (b.from.unwrap_or(m.from).max(0), b.to.unwrap_or(m.to));
+        if to - from >= 200 {
+            (m.from, m.to) = (from, to);
+        }
+        m.on = b.on.unwrap_or(m.on);
+    });
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn finish(State(s): State<Arc<App>>, me: User, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    me.need(user::FINISH)?;
+    blocking(move || finish::start(&s, &id, &me.display)).await?.map_err(clash)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn remove(State(s): State<Arc<App>>, me: User, Path(id): Path<String>) -> ApiResult<StatusCode> {
     me.need(user::REMOVE)?;
     let by = me.display.clone();
@@ -411,10 +731,10 @@ mod tests {
     #[test]
     fn every_setting_has_its_right() {
         let v = serde_json::to_value(Show::default()).unwrap();
-        for k in v.as_object().unwrap().keys().filter(|k| !["id", "last"].contains(&k.as_str())) {
+        for k in v.as_object().unwrap().keys().filter(|k| !["id", "last", "quick"].contains(&k.as_str())) {
             assert!(right(k).is_some(), "{k}");
         }
-        assert!(right("id").is_none() && right("last").is_none());
+        assert!(right("id").is_none() && right("last").is_none() && right("quick").is_none());
     }
 
     #[test]

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { StatusPill, TopBar, UserMenu, confirmDialog, nameTab, toast } from '@strata/ui';
-import { Clapperboard, Film, Settings, Video } from 'lucide-react';
+import { Clapperboard, Film, Settings, SlidersHorizontal, Tablet, Video } from 'lucide-react';
 import { api, follow, report } from './api';
 import { Direct } from './Direct';
+import { Journey } from './guide/Journey';
 import { connect } from './live';
 import { Prepare } from './Prepare';
 import { Setup } from './Setup';
@@ -11,8 +12,9 @@ import type { Me, Right, State } from './types';
 import { clock, hms, useNow } from './util';
 
 const PAGES = [['preparer', 'Préparer', Clapperboard], ['direct', 'Direct', Video], ['enregistrements', 'Enregistrements', Film]] as const;
-type Page = (typeof PAGES)[number][0];
-const here = (): Page => PAGES.find((p) => p[0] === location.hash.slice(1))?.[0] ?? 'preparer';
+/** `''` : le parcours du journaliste, la page d'accueil. */
+type Page = (typeof PAGES)[number][0] | '';
+const here = (): Page => PAGES.find((p) => p[0] === location.hash.slice(1))?.[0] ?? '';
 const Clock = () => <span className="clk">{hms(useNow())}</span>;
 const Since = ({ at }: { at: number }) => <span className="tcb">{clock(useNow() - at)}</span>;
 
@@ -60,6 +62,8 @@ export function App() {
   const files = can('studio.files');
   const at = page === 'enregistrements' && me && !files ? 'preparer' : page;
   const props = w && { w, can, airs: !!me?.airs, run, go };
+  const user = me && <UserMenu name={me.user.display || me.user.name} role={me.user.admin ? 'Administrateur des serveurs' : undefined} onSignOut={() => (location.href = c ? `${c}?logout=1` : '/')} />;
+  if (!at) return w && me && <Journey w={w} can={can} airs={me.airs} end={<>{!up && <StatusPill connected={false} />}<button type="button" className="ib" title="Régie" aria-label="Régie" onClick={() => go(w.roll ? 'direct' : 'preparer')}><SlidersHorizontal size={18} /></button><span className="clk"><Clock /></span>{user}</>} />;
   return (
     <div className="ex amb">
       <TopBar
@@ -68,7 +72,7 @@ export function App() {
           <>
             {!up && <StatusPill connected={false} />}
             <Clock />
-            <UserMenu name={me.user.display || me.user.name} role={me.user.admin ? 'Administrateur des serveurs' : undefined} onSignOut={() => (location.href = c ? `${c}?logout=1` : '/')} />
+            {user}
           </>
         )}
       >
@@ -76,6 +80,7 @@ export function App() {
       </TopBar>
       <div className="st3">
         <nav className="rail">
+          <button type="button" title="Parcours du journaliste" aria-label="Parcours du journaliste" onClick={() => go('')}><Tablet size={19} /></button>
           {PAGES.filter((p) => p[0] !== 'enregistrements' || files).map(([k, n, I]) => <button key={k} type="button" className={at === k ? 'on' : ''} title={n} aria-label={n} onClick={() => go(k)}><I size={19} /></button>)}
           <span className="sp" />
           {can('studio.setup') && <button type="button" title="Réglages" aria-label="Réglages" onClick={() => setSetup(true)}><Settings size={18} /></button>}
