@@ -1,0 +1,88 @@
+import { useEffect, useRef, useState } from 'react';
+import { StatusPill, TopBar, UserMenu, confirmDialog, nameTab, toast } from '@strata/ui';
+import { Clapperboard, Film, Settings, Video } from 'lucide-react';
+import { api, follow, report } from './api';
+import { Direct } from './Direct';
+import { connect } from './live';
+import { Prepare } from './Prepare';
+import { Setup } from './Setup';
+import { Takes } from './Takes';
+import type { Me, Right, State } from './types';
+import { clock, hms, useNow } from './util';
+
+const PAGES = [['preparer', 'Préparer', Clapperboard], ['direct', 'Direct', Video], ['enregistrements', 'Enregistrements', Film]] as const;
+type Page = (typeof PAGES)[number][0];
+const here = (): Page => PAGES.find((p) => p[0] === location.hash.slice(1))?.[0] ?? 'preparer';
+const Clock = () => <span className="clk">{hms(useNow())}</span>;
+const Since = ({ at }: { at: number }) => <span className="tcb">{clock(useNow() - at)}</span>;
+
+export interface Props { w: State; can: (r: Right) => boolean; airs: boolean; run: (on: boolean) => Promise<void>; go: (p: Page) => void }
+
+export function App() {
+  const [me, setMe] = useState<Me | null>(null);
+  const [w, setW] = useState<State | null>(null);
+  const [up, setUp] = useState(true);
+  const [page, setPage] = useState<Page>(here);
+  const [setup, setSetup] = useState(false);
+  useEffect(() => {
+    nameTab('strata-studio');
+    connect();
+    api<Me>('GET', '/api/me').then(setMe, report);
+    const back = () => setPanel();
+    const setPanel = () => setPage(here());
+    addEventListener('hashchange', back);
+    return () => removeEventListener('hashchange', back);
+  }, []);
+  useEffect(() => follow(setW, setUp), []);
+  // Ce qui n'a pas marché côté serveur, une fois.
+  const told = useRef<number | null>(null);
+  useEffect(() => {
+    if (!w) return;
+    const last = w.told.at(-1)?.[0] ?? 0;
+    if (told.current !== null) w.told.filter((t) => t[0] > told.current!).forEach((t) => toast(t[1], 'error'));
+    told.current = Math.max(last, told.current ?? 0);
+  }, [w]);
+  const go = (p: Page) => void (location.hash = p);
+  const can = (r: Right) => !!me?.rights.includes(r);
+  const run = async (on: boolean) => {
+    if (!w?.show) return;
+    if (!on && !(await confirmDialog({ title: 'Terminer le tournage ?', message: 'Les enregistrements et la diffusion s’arrêtent.', confirm: 'Terminer', danger: true }))) return;
+    try {
+      await api('POST', '/api/run', { on });
+    } catch (e) {
+      if ((e as Error).message !== 'the server is busy') return report(e);
+      if (!(await confirmDialog({ title: 'Serveur très chargé', message: 'Lancer le tournage peut gêner ce qui tourne déjà.', confirm: 'Lancer quand même' }))) return;
+      await api('POST', '/api/run', { on, force: true }).catch(report);
+    }
+    if (on) go('direct');
+  };
+  const c = me?.cockpit;
+  const files = can('studio.files');
+  const at = page === 'enregistrements' && me && !files ? 'preparer' : page;
+  const props = w && { w, can, airs: !!me?.airs, run, go };
+  return (
+    <div className="ex amb">
+      <TopBar
+        module="Studio"
+        end={me && (
+          <>
+            {!up && <StatusPill connected={false} />}
+            <Clock />
+            <UserMenu name={me.user.display || me.user.name} role={me.user.admin ? 'Administrateur des serveurs' : undefined} onSignOut={() => (location.href = c ? `${c}?logout=1` : '/')} />
+          </>
+        )}
+      >
+        {w?.roll && <div className="onair"><span className="pil air"><i />Tournage</span><b>{w.show?.name}</b><Since at={w.roll.at} /></div>}
+      </TopBar>
+      <div className="st3">
+        <nav className="rail">
+          {PAGES.filter((p) => p[0] !== 'enregistrements' || files).map(([k, n, I]) => <button key={k} type="button" className={at === k ? 'on' : ''} title={n} aria-label={n} onClick={() => go(k)}><I size={19} /></button>)}
+          <span className="sp" />
+          {can('studio.setup') && <button type="button" title="Réglages" aria-label="Réglages" onClick={() => setSetup(true)}><Settings size={18} /></button>}
+        </nav>
+        {props && me && (at === 'direct' ? <Direct {...props} /> : at === 'enregistrements' ? <Takes {...props} /> : <Prepare {...props} />)}
+      </div>
+      {setup && w && <Setup w={w} onClose={() => setSetup(false)} />}
+    </div>
+  );
+}

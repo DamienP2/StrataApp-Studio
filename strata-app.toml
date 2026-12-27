@@ -1,0 +1,134 @@
+id = "studio"
+name = "Strata Studio"
+version = "0.1.0"
+icon = "clapperboard"
+port = 8116
+access = "/strata/access"
+stations = ["outputs"]   # par poste (Core › Postes)
+prep = ["outputs"]       # préparer et passer à l'antenne : deux droits
+
+[requires]
+core = ">=0.5.224, <1"
+
+[run]
+command = "bin/strata-studio"
+
+# Les caméras, les micros, les invités, l'habillage : une entrée par source reliée dans le Routage.
+[inputs]
+path = "/strata/inputs"
+multiple = true
+
+# Le programme, et le même sans habillage.
+[outputs]
+name = "Programme"
+kinds = ["stream", "ndi", "sdi", "2110"]
+channels = "/strata/outputs"
+live = "/strata/live"   # l'émission en cours, pour Multiview
+
+[[storage]]
+id = "recordings"
+name = "Enregistrements"
+description = "Les émissions, les caméras et les micros enregistrés."
+local = true
+rate = 100
+usage = "/strata/storage/recordings"
+full = "/strata/storage/full"
+
+# Les serveurs de fichiers du Core où vont les enregistrements.
+[sends]
+name = "Envoi des enregistrements"
+
+[[rights]]
+id = "studio.access"
+name = "Accès"
+default = true
+
+[[rights]]
+id = "studio.run"
+group = "Pendant l’émission"
+name = "Lancer et terminer le tournage"
+default = false
+
+[[rights]]
+id = "studio.cut"
+group = "Pendant l’émission"
+name = "Choisir l’image à la main"
+default = false
+
+[[rights]]
+id = "studio.pace"
+group = "Pendant l’émission"
+name = "Régler la réalisation automatique"
+default = false
+
+[[rights]]
+id = "studio.listen"
+group = "Pendant l’émission"
+name = "Écouter les micros et le programme"
+default = true
+
+[[rights]]
+id = "studio.people"
+group = "Préparation"
+name = "Placer les personnes, les caméras et les micros"
+default = false
+
+[[rights]]
+id = "studio.record"
+group = "Préparation"
+name = "Choisir ce qui s’enregistre"
+default = false
+
+[[rights]]
+id = "studio.broadcast"
+group = "Préparation"
+name = "Choisir où l’émission est diffusée"
+default = false
+
+[[rights]]
+id = "studio.dress"
+group = "Préparation"
+name = "Régler l’habillage"
+default = false
+
+[[rights]]
+id = "studio.shows"
+group = "Préparation"
+name = "Créer, ouvrir et renommer les émissions"
+default = false
+
+[[rights]]
+id = "studio.shows.remove"
+group = "Préparation"
+name = "Supprimer une émission"
+default = false
+
+[[rights]]
+id = "studio.files"
+group = "Enregistrements"
+name = "Voir et lire les enregistrements"
+default = true
+
+[[rights]]
+id = "studio.files.download"
+group = "Enregistrements"
+name = "Télécharger"
+default = false
+
+[[rights]]
+id = "studio.files.send"
+group = "Enregistrements"
+name = "Envoyer vers un serveur"
+default = false
+
+[[rights]]
+id = "studio.files.remove"
+group = "Enregistrements"
+name = "Supprimer un enregistrement"
+default = false
+
+[[rights]]
+id = "studio.setup"
+group = "Réglages"
+name = "Choisir les profils d’enregistrement"
+default = false

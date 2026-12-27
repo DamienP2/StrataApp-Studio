@@ -1,0 +1,33 @@
+[package]
+name = "strata-studio"
+description = "Strata Studio : la réalisation automatique d’un plateau."
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.88"
+
+[dependencies]
+# Les images et le son des sources du Core.
+strata-mxl = { path = "vendor/strata-mxl" }
+uuid = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
+rust-embed = { version = "8", features = ["mime-guess"] }
+mime_guess = "2"
+jpeg-encoder = { version = "0.7", features = ["simd"] }
+# Le Core.
+ureq = { version = "3", default-features = false, features = ["json"] }
+jiff = "0.2"
+libc = "0.2"
+tower-http = { version = "0.6", features = ["fs"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

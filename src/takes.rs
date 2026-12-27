@@ -1,0 +1,495 @@
+//! Les tournages : ce qui s'enregistre en ce moment, et les fichiers de chacun (un dossier par tournage, sa fiche
+//! `take.json` à côté).
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::{
+    core::{app_id, Hand},
+    dress, mix,
+    model::{self, Show},
+    new_id, now_ms,
+    rec::{self, Job, Pic, Snd},
+    App,
+};
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Item {
+    pub id: String,
+    /// « Programme », « Cam 2 », « Micro de Claire ».
+    pub name: String,
+    /// Sa place parmi `model::RECORDS`.
+    pub kind: String,
+    pub file: String,
+    pub size: u64,
+    /// Encore en train de s'écrire.
+    pub busy: bool,
+    pub error: String,
+    pub lost: u64,
+    /// Copié sur un serveur : `wait`, `ok`, `error`.
+    pub sent: Vec<Sent>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Sent {
+    pub server: String,
+    pub name: String,
+    pub state: String,
+    pub error: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Take {
+    pub id: String,
+    pub name: String,
+    pub at: i64,
+    /// 0 : il tourne.
+    pub end: i64,
+    pub by: String,
+    pub items: Vec<Item>,
+}
+
+/// Le tournage en cours.
+pub struct Roll {
+    pub id: String,
+    pub show: String,
+    pub at: i64,
+    pub by: String,
+    jobs: Vec<(String, Arc<Job>)>,
+}
+
+pub struct Takes {
+    pub dir: PathBuf,
+    list: Mutex<Vec<Take>>,
+}
+
+/// Un nom de fichier.
+pub fn file_name(name: &str, ext: &str) -> String {
+    let s: String =
+        name.chars().map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { ' ' } else { c }).take(110).collect();
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let s = s.trim_matches(|c: char| c == '.' || c == ' ');
+    format!("{}.{ext}", if s.is_empty() { "Fichier" } else { s })
+}
+
+/// Un dossier sur un serveur : relatif, sans remonter.
+pub fn clean_dir(d: &str) -> Result<String, String> {
+    let parts: Vec<&str> = d.split('/').map(str::trim).filter(|p| !p.is_empty()).collect();
+    let bad = |p: &&str| *p == ".." || *p == "." || p.contains('\\') || p.chars().any(char::is_control);
+    if d.chars().count() > 300 || parts.iter().any(bad) {
+        return Err("the folder is not valid".into());
+    }
+    Ok(parts.join("/"))
+}
+
+impl Takes {
+    pub fn open(dir: PathBuf) -> Takes {
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            tracing::error!("ERROR cannot create {}: {e}", dir.display());
+        }
+        let read = |p: PathBuf| -> Option<Take> {
+            let mut t: Take = serde_json::from_slice(&std::fs::read(p.join("take.json")).ok()?).ok()?;
+            if p.file_name()?.to_str()? != t.id {
+                return None;
+            }
+            // Studio s'est arrêté pendant le tournage : ce qui est écrit est gardé.
+            if t.end == 0 || t.items.iter().any(|i| i.busy) {
+                for i in t.items.iter_mut().filter(|i| i.busy) {
+                    (i.busy, i.error) = (false, "Studio s’est arrêté".into());
+                    i.size = p.join(&i.file).metadata().map_or(0, |m| m.len());
+                }
+                if t.end == 0 {
+                    let wrote = t.items.iter().filter_map(|i| p.join(&i.file).metadata().ok()?.modified().ok()).max();
+                    let ms = wrote.and_then(|w| w.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis());
+                    t.end = ms.map_or(t.at, |m| m as i64);
+                }
+                let _ = model::write(&p.join("take.json"), &t);
+            }
+            for s in t.items.iter_mut().flat_map(|i| &mut i.sent).filter(|s| s.state == "wait") {
+                (s.state, s.error) = ("error".into(), "stopped".into());
+            }
+            Some(t)
+        };
+        let mut l: Vec<Take> =
+            std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|e| read(e.path())).collect();
+        l.sort_by_key(|t| -t.at);
+        Takes { dir, list: Mutex::new(l) }
+    }
+
+    pub fn all(&self) -> Vec<Take> {
+        self.list.lock().unwrap().clone()
+    }
+
+    pub fn get(&self, id: &str) -> Option<Take> {
+        self.list.lock().unwrap().iter().find(|t| t.id == id).cloned()
+    }
+
+    pub fn folder(&self, id: &str) -> PathBuf {
+        self.dir.join(id)
+    }
+
+    /// Le fichier d'un tournage, s'il est là.
+    pub fn path(&self, take: &str, item: &str) -> Option<(PathBuf, Take, Item)> {
+        let t = self.get(take)?;
+        let i = t.items.iter().find(|i| i.id == item)?.clone();
+        let p = self.folder(&t.id).join(&i.file);
+        p.is_file().then_some((p, t, i))
+    }
+
+    fn edit(&self, id: &str, f: impl FnOnce(&mut Take)) {
+        let mut l = self.list.lock().unwrap();
+        let Some(t) = l.iter_mut().find(|t| t.id == id) else { return };
+        f(t);
+        if let Err(e) = model::write(&self.folder(id).join("take.json"), t) {
+            tracing::warn!("WARN take {id}: {e}");
+        }
+    }
+
+    fn item(&self, take: &str, item: &str, f: impl FnOnce(&mut Item)) {
+        self.edit(take, |t| {
+            if let Some(i) = t.items.iter_mut().find(|i| i.id == item) {
+                f(i);
+            }
+        });
+    }
+
+    pub fn remove(&self, id: &str) -> Result<(), String> {
+        let mut l = self.list.lock().unwrap();
+        let i = l.iter().position(|t| t.id == id).ok_or("this is no longer here")?;
+        if l[i].end == 0 || l[i].items.iter().any(|i| i.busy) {
+            return Err("this is still being recorded".into());
+        }
+        std::fs::remove_dir_all(self.folder(id)).map_err(|e| e.to_string())?;
+        l.remove(i);
+        Ok(())
+    }
+}
+
+/// La place libre du disque (octets).
+pub fn free(dir: &Path) -> Option<u64> {
+    let c = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()).ok()?;
+    // SAFETY: a plain structure the call fills.
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid path and a valid structure.
+    (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0).then(|| s.f_bavail * s.f_frsize)
+}
+
+struct Want {
+    name: String,
+    kind: &'static str,
+    pic: Option<PicOf>,
+    snd: Option<Snd>,
+}
+
+enum PicOf {
+    Programme(&'static str),
+    Cam(String),
+    Tall,
+}
+
+/// Les fichiers d'une émission.
+fn wants(app: &App, s: &Show) -> Vec<Want> {
+    let c = app.config();
+    let on = |k: &str| s.record.iter().any(|r| r == k);
+    let mut l = vec![];
+    let ours = |id: &str| Snd(vec![format!("{}/audio", mix::flow(id))], None, 0);
+    for (kind, id, name) in [("pgm", "pgm", "Émission"), ("clean", "clean", "Sans habillage")] {
+        if on(kind) {
+            let kind = if kind == "pgm" { "pgm" } else { "clean" };
+            l.push(Want { name: name.into(), kind, pic: Some(PicOf::Programme(id)), snd: Some(ours(id)) });
+        }
+    }
+    if on("vertical") {
+        l.push(Want {
+            name: "Version 9:16".into(),
+            kind: "vertical",
+            pic: Some(PicOf::Tall),
+            snd: Some(ours("clean")),
+        });
+    }
+    if on("cams") {
+        for id in app.cams(s) {
+            let Some(i) = c.input(&id) else { continue };
+            let flows = app.feeds.get(&id).map(|f| f.source.audio.clone()).filter(|a| !a.is_empty());
+            // Une caméra sans son garde celui de l'émission : de quoi la caler au montage.
+            let snd = flows.map_or_else(|| ours("clean"), |f| Snd(f, None, mix::LATE_NS));
+            l.push(Want { name: i.name.clone(), kind: "cams", pic: Some(PicOf::Cam(id)), snd: Some(snd) });
+        }
+    }
+    if on("mics") {
+        let mut seen = vec![];
+        for p in s.people.iter().filter(|p| !p.mic.is_empty()) {
+            let key = (p.mic.clone(), p.channel);
+            let Some(f) = app.feeds.get(&p.mic).filter(|_| !seen.contains(&key)) else { continue };
+            seen.push(key);
+            let snd = Snd(f.source.audio.clone(), Some(p.channel), mix::LATE_NS);
+            l.push(Want { name: format!("Micro de {}", p.first()), kind: "mics", pic: None, snd: Some(snd) });
+        }
+    }
+    l
+}
+
+/// Le débit de tout ce qui s'enregistrerait (bits par seconde).
+pub fn rate(app: &App, s: &Show) -> f64 {
+    let c = app.config();
+    let all = app.profiles.read().unwrap();
+    let one = |w: Want| match w.kind {
+        "mics" => rec::rate(rec::audio(&all, &c.audio)),
+        "vertical" => rec::rate(rec::upright(&all, &c.video)),
+        _ => rec::rate(rec::video(&all, &c.video)),
+    };
+    wants(app, s).into_iter().map(one).sum()
+}
+
+/// Lance le tournage : tous les fichiers partent du même instant.
+pub fn start(app: &Arc<App>, hand: &Hand, by: &str) -> Result<(), String> {
+    let c = app.config();
+    let s = c.current().ok_or("no show is open")?;
+    let mxl = app.mxl().ok_or("the server does not answer")?;
+    let v = app.out.video.lock().unwrap().ok_or("no camera has a picture")?;
+    let mut roll = app.roll.lock().unwrap();
+    if roll.is_some() {
+        return Err("it is already running".into());
+    }
+    let l = wants(app, s);
+    if !l.is_empty() && *app.full.lock().unwrap() {
+        return Err("the storage is full".into());
+    }
+    let (id, at) = (new_id(), now_ms());
+    let from = rec::align(mxl.now_ns() + 400_000_000, &v);
+    let dir = app.takes.folder(&id);
+    let day = app.now().strftime("%Y-%m-%d").to_string();
+    let mut t = Take { id: id.clone(), name: format!("{} {day}", s.name), at, by: by.into(), ..Take::default() };
+    let mut jobs = vec![];
+    if !l.is_empty() {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let all = app.profiles.read().unwrap().clone();
+        for w in l {
+            let p = match w.kind {
+                "mics" => rec::audio(&all, &c.audio),
+                "vertical" => rec::upright(&all, &c.video),
+                _ => rec::video(&all, &c.video),
+            };
+            let ext = match (w.kind, p) {
+                (_, Some(p)) => p["ext"].as_str().unwrap_or("mp4").to_string(),
+                ("mics", None) => "wav".into(),
+                _ => return Err("no encoding profile of the Core fits".into()),
+            };
+            let key = new_id();
+            let mut item =
+                Item { id: key.clone(), name: w.name.clone(), kind: w.kind.into(), busy: true, ..Item::default() };
+            item.file = file_name(&w.name, &ext);
+            for n in 2.. {
+                if t.items.iter().all(|i| i.file != item.file) {
+                    break;
+                }
+                item.file = file_name(&format!("{} {n}", w.name), &ext);
+            }
+            let pic = match w.pic {
+                Some(PicOf::Programme(f)) => Some(Pic::Flow(mix::flow(f), v, 0)),
+                Some(PicOf::Tall) => Some(Pic::Tall(app.out.tall(), v)),
+                Some(PicOf::Cam(cam)) => {
+                    let flow = app.feeds.get(&cam).and_then(|f| f.source.video.clone()).unwrap_or_default();
+                    let own =
+                        crate::feeds::flow_uuid(&flow).filter(|i| mxl.is_active(*i)).and_then(|i| mxl.video_of(i));
+                    match own {
+                        Some(own) => Some(Pic::Flow(flow, own, mix::LATE_NS)),
+                        // Pas d'image : pas de fichier noir, la page le dit.
+                        None => {
+                            (item.busy, item.error) = (false, "pas d’image au lancement".into());
+                            t.items.push(item);
+                            continue;
+                        }
+                    }
+                }
+                None => None,
+            };
+            let (a, take, k) = (app.clone(), id.clone(), key.clone());
+            let file = dir.join(&item.file);
+            let path = file.clone();
+            let ended = move |j: &Job, e: Option<String>| {
+                let size = path.metadata().map_or(0, |m| m.len());
+                if let Some(e) = &e {
+                    tracing::warn!("WARN {}: {e}", path.display());
+                    a.tell(&format!("Un enregistrement s’est arrêté : {e}"));
+                }
+                a.takes.item(&take, &k, |i| {
+                    (i.busy, i.size, i.lost) = (false, size, j.lost.load(std::sync::atomic::Ordering::Relaxed));
+                    i.error = e.unwrap_or_default();
+                });
+            };
+            match rec::start(&mxl, file, pic, w.snd, p, from, ended) {
+                Ok(j) => jobs.push((key, j)),
+                Err(e) => {
+                    app.tell(&format!("{} n’est pas enregistré : {e}", w.name));
+                    (item.busy, item.error) = (false, e);
+                }
+            }
+            t.items.push(item);
+        }
+        app.takes.list.lock().unwrap().insert(0, t);
+        app.takes.edit(&id, |_| {});
+    }
+    let mut n = dress::Names { hand: hand.clone(), ..dress::Names::default() };
+    if s.dress.on && s.dress.names && !s.dress.item.is_empty() {
+        n.item = dress::items(&app.core, hand).ok().and_then(|l| l.into_iter().find(|i| i.id == s.dress.item));
+        if n.item.is_none() {
+            app.tell("Noms automatiques : cet habillage n’est plus dans Graphics");
+        }
+        if let Some(i) = &n.item {
+            dress::out(&app.core, hand, i);
+        }
+    }
+    *app.names.lock().unwrap() = n;
+    tracing::info!("{by} started « {} » ({} files)", s.name, jobs.len());
+    *roll = Some(Roll { id, show: s.id.clone(), at, by: by.into(), jobs });
+    drop(roll);
+    let show = s.id.clone();
+    let _ = app.change(|c| {
+        c.shows.iter_mut().filter(|s| s.id == show).for_each(|s| s.last = at);
+        Ok(())
+    });
+    app.dests.wake.ring();
+    Ok(())
+}
+
+/// Termine : tous les fichiers s'arrêtent au même instant ; ils se ferment ensuite tout seuls.
+pub fn stop(app: &App) -> Result<(), String> {
+    let r = app.roll.lock().unwrap().take().ok_or("nothing is running")?;
+    let at = app.mxl().map_or(1, |m| m.now_ns());
+    r.jobs.iter().for_each(|(_, j)| j.stop(at));
+    app.takes.edit(&r.id, |t| t.end = now_ms());
+    app.dests.wake.ring();
+    tracing::info!("the show is over");
+    Ok(())
+}
+
+/// Ferme les fichiers sans arrêter l'émission.
+pub fn halt(app: &App) {
+    let r = app.roll.lock().unwrap();
+    let Some(r) = r.as_ref().filter(|r| !r.jobs.is_empty()) else { return };
+    let at = app.mxl().map_or(1, |m| m.now_ns());
+    r.jobs.iter().for_each(|(_, j)| j.stop(at));
+    app.tell("Disque plein : les enregistrements sont arrêtés");
+}
+
+/// Attend que les fichiers soient fermés (Studio s'arrête).
+pub fn finish(app: &App, most: Duration) {
+    let jobs: Vec<Arc<Job>> =
+        app.roll.lock().unwrap().iter().flat_map(|r| r.jobs.iter().map(|(_, j)| j.clone())).collect();
+    let _ = stop(app);
+    let t = std::time::Instant::now();
+    while t.elapsed() < most && jobs.iter().any(|j| !j.done.load(std::sync::atomic::Ordering::SeqCst)) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Ce que la page montre du tournage.
+pub fn view(app: &App) -> Value {
+    let r = app.roll.lock().unwrap();
+    let Some(r) = r.as_ref() else { return Value::Null };
+    let t = app.takes.get(&r.id);
+    let files: Vec<Value> = t
+        .iter()
+        .flat_map(|t| &t.items)
+        .map(|i| {
+            let job = r.jobs.iter().find(|(k, _)| *k == i.id);
+            let lost = job.map_or(0, |(_, j)| j.lost.load(std::sync::atomic::Ordering::Relaxed));
+            json!({ "name": i.name, "kind": i.kind, "ok": i.busy, "error": i.error, "lost": lost })
+        })
+        .collect();
+    json!({ "at": r.at, "show": r.show, "by": r.by, "files": files })
+}
+
+/// Copie un fichier sur un serveur du Core, et le suit.
+pub fn send(app: &Arc<App>, take: &str, item: &str, server: &str, dir: &str) -> Result<(), String> {
+    let (path, t, i) = app.takes.path(take, item).ok_or("this is no longer here")?;
+    if i.busy {
+        return Err("this is still being recorded".into());
+    }
+    let list = app.servers.read().unwrap().clone();
+    let name =
+        list.iter().find(|s| s["id"] == server).and_then(|s| s["name"].as_str()).ok_or("this server is not here")?;
+    let dir = clean_dir(dir)?;
+    let new = Sent { server: server.into(), name: name.into(), state: "wait".into(), ..Sent::default() };
+    app.takes.item(take, item, |i| {
+        i.sent.retain(|s| s.server != server);
+        i.sent.push(new);
+    });
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+    let ask = json!({ "server": server, "file": path, "dir": dir, "name": file_name(&format!("{} - {}", t.name, i.name), &ext) });
+    let (app, take, item, server) = (app.clone(), take.to_string(), item.to_string(), server.to_string());
+    std::thread::spawn(move || {
+        let r = copy(&app, &ask);
+        app.takes.item(&take, &item, |i| {
+            for s in i.sent.iter_mut().filter(|s| s.server == server) {
+                (s.state, s.error) = match &r {
+                    Ok(()) => ("ok".into(), String::new()),
+                    Err(e) => ("error".into(), e.clone()),
+                };
+            }
+        });
+    });
+    Ok(())
+}
+
+fn copy(app: &App, ask: &Value) -> Result<(), String> {
+    let base = format!("/api/apps/{}/sends", app_id());
+    let r = app.core.post(&base, ask)?;
+    let job = r["id"].as_str().ok_or("the Core did not take the file")?.to_string();
+    let mut lost = 0;
+    loop {
+        std::thread::sleep(Duration::from_millis(700));
+        match app.core.get(&format!("{base}/{job}")) {
+            Ok(r) => {
+                lost = 0;
+                match r["state"].as_str() {
+                    Some("done") => return Ok(()),
+                    Some("error") => return Err(r["error"].as_str().unwrap_or("the copy failed").to_string()),
+                    _ => {}
+                }
+            }
+            Err(e) if lost > 20 => return Err(e),
+            Err(_) => lost += 1,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_and_folders() {
+        assert_eq!(file_name("Micro de Ann / 2 ?", "wav"), "Micro de Ann 2.wav");
+        assert_eq!(file_name(" ..", "mp4"), "Fichier.mp4");
+        assert_eq!(clean_dir("/A//b/ ").unwrap(), "A/b");
+        assert!(clean_dir("../x").is_err() && clean_dir("a\\..").is_err());
+    }
+
+    #[test]
+    fn a_take_cut_short_is_kept() {
+        let d = std::env::temp_dir().join(format!("studio-{}", new_id()));
+        std::fs::create_dir_all(d.join("t1")).unwrap();
+        std::fs::write(d.join("t1/a.mp4"), b"abc").unwrap();
+        let item = Item { id: "i".into(), file: "a.mp4".into(), busy: true, ..Item::default() };
+        let t = Take { id: "t1".into(), at: 5, items: vec![item], ..Take::default() };
+        model::write(&d.join("t1/take.json"), &t).unwrap();
+        let l = Takes::open(d.clone());
+        let t = l.get("t1").unwrap();
+        assert!(t.end > 5 && !t.items[0].busy && t.items[0].size == 3 && !t.items[0].error.is_empty());
+        assert!(l.path("t1", "i").is_some() && l.path("t1", "x").is_none());
+        l.remove("t1").unwrap();
+        assert!(l.all().is_empty() && !d.join("t1").exists());
+        assert!(free(&d).unwrap() > 0);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

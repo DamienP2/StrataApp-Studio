@@ -1,0 +1,73 @@
+// Le client de l'API : JSON, erreurs en français. Le Core relaie Studio et ajoute l'identité ; une session
+// expirée (401) recharge la page, que le Core envoie à la connexion.
+import { toast } from '@strata/ui';
+import type { State } from './types';
+import { setClock } from './util';
+
+export async function api<T = unknown>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, { method, signal, credentials: 'same-origin', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch {
+    throw new Error('the server does not answer');
+  }
+  if (res.status === 401) location.reload();
+  const text = await res.text();
+  if (!res.ok) throw new Error(text || res.statusText);
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+/** Attend chaque changement ; rend de quoi arrêter. */
+export function follow(on: (s: State) => void, up: (ok: boolean) => void): () => void {
+  const stop = new AbortController();
+  let v = '';
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  void (async () => {
+    while (!stop.signal.aborted) {
+      const cut = new AbortController();
+      const end = () => cut.abort();
+      const late = setTimeout(end, 30000);
+      stop.signal.addEventListener('abort', end);
+      try {
+        const r = await api<{ v: string; now: number; state: State | null }>('GET', `/api/state?v=${v}`, undefined, cut.signal);
+        if (stop.signal.aborted) return;
+        v = r.v;
+        setClock(r.now, r.state?.zone);
+        if (r.state) on(r.state);
+        up(true);
+      } catch {
+        if (stop.signal.aborted) return;
+        up(false);
+        await wait(1500);
+      } finally {
+        clearTimeout(late);
+        stop.signal.removeEventListener('abort', end);
+      }
+    }
+  })();
+  return () => stop.abort();
+}
+
+const FR: Record<string, string> = {
+  'the server does not answer': 'Le serveur ne répond pas',
+  'you are not allowed to do this': 'Pas permis',
+  'this station is not on air': 'Ce poste n’a pas la main sur l’antenne',
+  'a name is needed': 'Nom à donner',
+  'this is no longer here': 'Supprimé entre-temps',
+  'this is too many': 'Trop nombreux',
+  'this setting is not valid': 'Réglage refusé',
+  'not while it is running': 'Impossible pendant le tournage',
+  'this camera has no picture': 'Cette caméra n’a pas d’image',
+  'no show is open': 'Aucune émission ouverte',
+  'no camera has a picture': 'Aucune caméra n’a d’image',
+  'it is already running': 'Le tournage est déjà lancé',
+  'nothing is running': 'Aucun tournage en cours',
+  'the storage is full': 'Disque plein : rien ne peut s’enregistrer',
+  'no encoding profile of the Core fits': 'Aucun profil d’encodage du Core ne convient',
+  'this is still being recorded': 'Encore en cours d’enregistrement',
+  'the folder is not valid': 'Dossier refusé',
+  'this server is not here': 'Ce serveur n’est plus dans le Core',
+  'the settings cannot be written': 'Réglages non enregistrés',
+};
+export const said = (m: string) => FR[m] ?? m.replace(/^.*(missing right|not allowed|forbidden|administrators).*$/i, 'Pas permis');
+export const report = (e: unknown) => void toast(said((e as Error)?.message ?? String(e)), 'error');
