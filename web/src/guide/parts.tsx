@@ -1,4 +1,4 @@
-// Ce que partagent la tablette et l'écran du plateau : les visages, les images, la voix, le temps.
+// Ce que partagent la tablette et l'écran de retour : les visages, les images, la voix, le temps.
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { initials } from '../bits';

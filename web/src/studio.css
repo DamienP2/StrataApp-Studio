@@ -216,3 +216,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .stl .inp { flex: 1; min-width: 0; }
 .stl img, .stl > i { width: 96px; height: 54px; border-radius: 8px; object-fit: cover; background: linear-gradient(#232840, #11131e); }
 .btn.sq { flex: none; }
+
+span.stsel { font-size: 14px; font-weight: 550; color: var(--text-2); }
+.st-dd-btn.stsel { width: auto; max-width: 220px; flex: none; }
+

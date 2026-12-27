@@ -1,5 +1,6 @@
 //! Le programme : à l'instant de chaque image, celle de la caméra à l'antenne, l'habillage par-dessus, et le son des
-//! micros. Écrit dans MXL, que Studio tourne ou non : `studio/pgm` et, sans habillage, `studio/clean`.
+//! micros. Écrit dans MXL, que Studio tourne ou non : `studio/pgm` et, sans habillage, `studio/clean`
+//! (`studio/<studio>.pgm` dans les autres studios que celui de départ).
 //!
 //! Tout est lu avec le même retard (120 ms) : les lèvres restent justes quelle que soit la caméra.
 use std::{
@@ -30,10 +31,6 @@ pub const LATE_NS: u64 = 120_000_000;
 /// La largeur de l'image verticale tirée de 1080 lignes (9:16).
 pub const TALL: usize = 608;
 
-pub fn flow(id: &str) -> String {
-    format!("{}/{id}", crate::core::app_id())
-}
-
 /// Ce que le programme dit au reste.
 #[derive(Default)]
 pub struct Out {
@@ -42,6 +39,8 @@ pub struct Out {
     /// Qui veut l'image verticale.
     /// Les images verticales (UYVY, `TALL` de large) de qui les enregistre.
     tall: Mutex<Option<SyncSender<Shot>>>,
+    /// L'écran de retour s'écrit (une sortie du serveur le demande).
+    pub screen: AtomicBool,
     /// Il sort des images.
     pub alive: AtomicBool,
     /// L'image d'attente au format du programme (et de quoi elle est faite) ; montrée maintenant.
@@ -84,7 +83,7 @@ impl Out {
     }
 }
 
-fn frame(v: &Video) -> usize {
+pub fn frame(v: &Video) -> usize {
     strata_mxl::v210_stride(v.width) * v.height as usize
 }
 
@@ -117,7 +116,7 @@ fn drawn(file: &std::path::Path, v: &Video) -> Result<Vec<u8>, String> {
 }
 
 /// Un fond bleu nuit, un peu plus clair en haut.
-fn neutral(v: &Video) -> Vec<u8> {
+pub fn neutral(v: &Video) -> Vec<u8> {
     let (w, h) = (v.width as usize, v.height as usize);
     let mut out = vec![0u8; frame(v)];
     for (y, l) in out.chunks_mut(strata_mxl::v210_stride(v.width)).enumerate() {
@@ -182,7 +181,7 @@ fn same(a: &Video, b: &Video) -> bool {
 }
 
 /// L'image d'une source à l'instant `t` (ns TAI), au format du programme. Faux : elle n'en a pas.
-fn grab(r: &VideoReader, t: u64, v: &Video, raw: &mut Vec<u8>, out: &mut Vec<u8>) -> bool {
+pub fn grab(r: &VideoReader, t: u64, v: &Video, raw: &mut Vec<u8>, out: &mut Vec<u8>) -> bool {
     let step = 1 + r.video.interlaced as u64;
     let at = strata_mxl::grain_at(t, r.grain_rate(), r.video.interlaced);
     let alike = same(&r.video, v);
@@ -230,11 +229,12 @@ struct Writers {
     sound: [Option<AudioWriter>; 2],
 }
 
-fn open(mxl: &Mxl, v: Video) -> Result<Writers, String> {
-    let w = |id: &str, name: &str| mxl.video_writer(strata_mxl::flow_id(&flow(id)), &format!("Studio · {name}"), &v);
+fn open(app: &App, mxl: &Mxl, v: Video) -> Result<Writers, String> {
+    let of = app.studio().name.clone();
+    let w = |id: &str, name: &str| mxl.video_writer(strata_mxl::flow_id(&app.flow(id)), &format!("{of} · {name}"), &v);
     let a = |id: &str, name: &str| {
-        let id = strata_mxl::flow_id(&format!("{}/audio", flow(id)));
-        mxl.audio_writer(id, &format!("Studio · {name}"), 2)
+        let id = strata_mxl::flow_id(&format!("{}/audio", app.flow(id)));
+        mxl.audio_writer(id, &format!("{of} · {name}"), 2)
             .inspect_err(|e| tracing::warn!("WARN the sound of the programme: {e}"))
             .ok()
     };
@@ -278,7 +278,7 @@ pub fn tall_width(v: &Video) -> usize {
 
 /// Le fil appelant en temps réel, à la priorité que donne le Core aux fils de cadence (`STRATA_RT_PRIORITY`) ; pas
 /// permis, il reste tel quel.
-fn realtime() {
+pub fn realtime() {
     let given = std::env::var("STRATA_RT_PRIORITY").ok().and_then(|v| v.trim().parse::<i32>().ok());
     let off = std::env::var("STRATA_NO_REALTIME").is_ok_and(|v| !v.is_empty() && v != "0");
     let Some(sched_priority) = given.filter(|p| !off && (1..=99).contains(p)) else { return };
@@ -299,7 +299,7 @@ pub fn run(app: &Arc<App>) {
     let (mut raw, mut clean, mut other) = (Vec::new(), Vec::<u8>::new(), Vec::new());
     let (mut fill, mut keyb, mut pgm) = (Vec::new(), Vec::new(), Vec::<u8>::new());
     let (mut last_ok, mut said_e, mut idle) = (0i64, String::new(), 0i64);
-    loop {
+    while !app.gone() {
         let c = app.config();
         let (Some(mxl), Some(s)) = (app.mxl(), c.current()) else {
             out = None;
@@ -313,7 +313,7 @@ pub fn run(app: &Arc<App>) {
             let want = format(app, &mxl, s).or(out.as_ref().map(|o| o.v));
             if let Some(v) = want.filter(|v| out.as_ref().is_none_or(|o| !same(&o.v, v))) {
                 drop(out.take());
-                match open(&mxl, v) {
+                match open(app, &mxl, v) {
                     Ok(w) => {
                         tracing::info!("programme: {}", said(&v));
                         *app.out.video.lock().unwrap() = Some(v);

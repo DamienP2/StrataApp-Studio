@@ -1,4 +1,5 @@
-// L'écran du plateau (`/e/<code>`), en 1920 × 1080 mis à l'échelle : la consigne, le décompte, le retour, le temps.
+// L'écran de retour (`/e/<code>`), en 1920 × 1080 mis à l'échelle : la consigne, le décompte, le programme plein écran
+// et le temps. `src/retour.rs` dessine la même chose pour une sortie du serveur.
 import { useEffect, useState } from 'react';
 import { Check, RotateCcw } from 'lucide-react';
 import { connect } from '../live';
@@ -47,9 +48,11 @@ function Face({ s }: { s: Seen }) {
     const left = long - (t - s.roll.at);
     const soon = left <= 300_000;
     return (
-      <div className="plx prun"><div className="pv"><Eye id="pgm" big /><span className={`rec ${s.hold ? 'wait' : ''}`}><i />{s.hold ? 'Image d’attente' : s.roll.live ? 'En direct' : 'Tournage'}</span></div>
-        <div className="ps"><div className={`pring ${soon ? 'warn' : ''}`}><Ring r={188} v={left / long} /><div><small>{left >= 0 ? 'Temps restant' : 'Dépassement'}</small><b className={Math.abs(left) >= 3_600_000 ? 'h' : ''}>{mmss(Math.abs(left))}</b></div></div>
-          {soon ? <div className="nx"><small>Pensez à</small><b>Conclure</b></div> : s.next && <div className="nx"><small>Ensuite</small><b>{s.next}</b></div>}</div></div>
+      <div className="plx"><Eye id="pgm" big /><div className="shade low" /><span className={`rec ${s.hold ? 'wait' : ''}`}><i />{s.hold ? 'Image d’attente' : s.roll.live ? 'En direct' : 'Tournage'}</span>
+        <div className={`tms ${soon ? 'soon' : ''}`}><div><small>Écoulé</small><b>{mmss(Math.max(0, t - s.roll.at))}</b></div>
+          {soon ? <div className="nx"><small>Pensez à</small><b>Conclure</b></div> : s.next && <div className="nx"><small>Ensuite</small><b>{s.next}</b></div>}
+          <div className="left"><small>{left >= 0 ? 'Restant' : 'Dépassement'}</small><b>{mmss(Math.abs(left))}</b></div>
+          <i><em style={{ width: `${Math.min(100, Math.max(0.5, ((t - s.roll.at) / long) * 100))}%` }} /></i></div></div>
     );
   }
   if (s.test) {

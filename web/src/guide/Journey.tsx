@@ -7,23 +7,24 @@ import { ShowDialog } from '../Prepare';
 import type { Person, Place, Right, Show, State } from '../types';
 import { hm, now, useNow } from '../util';
 import { Av, B, Eye, Level, Steps, asks, first, minutes, useAwake } from './parts';
+import { Aim } from './Aim';
 import { Review } from './Review';
 import { Shoot } from './Shoot';
 import './guide.css';
 
-export interface Trip { w: State; can: (r: Right) => boolean; airs: boolean; end: React.ReactNode }
+export interface Trip { w: State; can: (r: Right) => boolean; airs: boolean; place: string; end: React.ReactNode }
 type Go = (n: number) => void;
 
 const NEW: Person = { id: '', name: '', role: '', host: false, remote: false, cam: '', mic: '', channel: 0, invite: '' };
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const seen = (w: State, cam?: string | null) => !!w.inputs.find((i) => i.id === cam)?.ok;
-const plate = (p: Person): Place => ({ cam: p.cam, mic: p.mic, channel: p.channel });
+const plate = (p: Person): Place => ({ cam: p.cam, mic: p.mic, channel: p.channel, frame: p.frame });
 
 /** Ce qui change à table, tout ensemble. */
 const seat = (s: Show, b: Partial<Show>) => api('PATCH', `/api/shows/${s.id}`, b).then(() => true, (e) => (report(e), false));
 const leave = (s: Show, p: Person): Partial<Show> => ({ people: s.people.filter((x) => x.id !== p.id), free: !p.remote && (p.cam || p.mic) ? [...s.free, plate(p)] : s.free });
 
-function Home({ w, can, end, go, resume }: Trip & { go: Go; resume: (id: string) => void }) {
+function Home({ w, can, end, place, go, resume }: Trip & { go: Go; resume: (id: string) => void }) {
   const [fresh, setFresh] = useState(false);
   const t = now();
   // La prochaine d'aujourd'hui, sinon celle qui est ouverte.
@@ -62,7 +63,7 @@ function Home({ w, can, end, go, resume }: Trip & { go: Go; resume: (id: string)
             <div className="go"><B c="main lg" off={!may(x.id)} onClick={() => void open(x.id, d && long)}>Préparer<ArrowRight size={19} /></B>{now1}</div>
             {late && <B c="link" onClick={() => resume(late.id)}>{late.state === 'busy' ? 'Voir' : 'Relire'} {late.name.replace(/ \d{4}-\d\d-\d\d$/, '')}, {hm(late.at)}</B>}
           </div>
-        ) : <div className="lead"><h1>Studio</h1><p className="mute">Aucune émission</p><div className="go">{can('studio.shows') && <B c="main lg" onClick={() => setFresh(true)}><Plus size={18} />Nouvelle émission</B>}{now1}</div></div>}
+        ) : <div className="lead"><h1>{place}</h1><p className="mute gap">Aucune émission</p><div className="go">{can('studio.shows') && <B c="main lg" onClick={() => setFresh(true)}><Plus size={18} />Nouvelle émission</B>}{now1}</div></div>}
         {(rest.length > 0 || (x && can('studio.shows'))) && <div className="more"><header><h3>Autres émissions</h3>{can('studio.shows') && <B c="link" onClick={() => setFresh(true)}><Plus size={17} />Nouvelle</B>}</header>
           <div>{rest.map((s) => <button key={s.id} type="button" disabled={!may(s.id)} onClick={() => void open(s.id)}><Eye id={s.cam} ok={seen(w, s.cam)} soft /><span><b>{s.name}</b><small>{minutes(s.minutes)}</small></span></button>)}</div></div>}
       </div>
@@ -217,7 +218,7 @@ function Try({ w, s, can, end, go }: Trip & { s: Show; go: Go }) {
       <TopBar module="Studio" end={end}><Steps on={2} go={to} /></TopBar>
       <div className="tst">
         <ol>{l.map((x) => { const k = tests[x.id]?.state; return <li key={x.id}><button type="button" className={`${x.id === who ? 'on' : ''} ${k === 'ok' ? 'ok' : k && k !== 'wait' ? 'bad' : ''}`} onClick={() => pick(x.id)}><Av n={x.name} s={44} /><span><b>{first(x.name)}</b><small>{(k && TOLD[k]) || (x.id === who ? 'On l’écoute' : 'À tester')}</small></span>{k === 'ok' ? <Check size={19} strokeWidth={2.2} /> : x.id === who && <Mic size={18} />}</button></li>; })}</ol>
-        <div className="scene"><Eye id={cam} ok={seen(w, cam)} big /><div className="shade" />{p && <div className="ask">{warn && <p>{warn}</p>}<h2 className={good ? 'ok' : ''}>{good && <Check size={34} strokeWidth={2.4} />}{ask}</h2>{p.mic && <Level id={p.id} good={good} />}</div>}</div>
+        <div className="scene"><Eye id={cam} ok={seen(w, cam)} big /><div className="shade" />{p && <div className="ask">{warn && <p>{warn}</p>}<h2 className={good ? 'ok' : ''}>{good && <Check size={34} strokeWidth={2.4} />}{ask}</h2>{p.mic && <Level id={p.id} good={good} />}</div>}{p && may && w.inputs.find((i) => i.id === p.cam)?.moves && <Aim key={p.id} />}</div>
       </div>
       <footer className="ft"><B c="soft" onClick={() => to(1)}><ArrowLeft size={18} />Retour</B><i />{!good && p && <B c="soft" onClick={next}>Passer {first(p.name)}</B>}<B c="main" off={!!p && !good} onClick={next}>Continuer<ArrowRight size={18} /></B></footer>
     </div>
@@ -286,8 +287,9 @@ export function Journey(t: Trip) {
   useEffect(() => {
     if (was.current && !w.roll) {
       if (was.current.guided && can('studio.files.finish')) setTake(was.current.id);
-      setStep(0);
     }
+    // Lancé d'ailleurs (un Stream Deck) pendant un essai : à la fin, l'essai ne reprend pas tout seul.
+    if (was.current || w.roll) setStep(0);
     was.current = w.roll;
   }, [w.roll?.id]);
   const undo = () => void api('DELETE', '/api/guide/count').catch(report);

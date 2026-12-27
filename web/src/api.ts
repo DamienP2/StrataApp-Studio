@@ -4,10 +4,16 @@ import { toast } from '@strata/ui';
 import type { State } from './types';
 import { setClock } from './util';
 
+/** Le studio de la page : celui de son adresse (`/s/<studio>`), sinon celui que donne le serveur (son poste). */
+let room = location.pathname.match(/^\/s\/([\w-]+)\/?/)?.[1] ?? '';
+export const setRoom = (id: string) => void (room ||= id);
+/** L'adresse d'une demande, dans ce studio. */
+export const here = (path: string) => (room ? `/s/${room}${path}` : path);
+
 export async function api<T = unknown>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { method, signal, credentials: 'same-origin', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    res = await fetch(here(path), { method, signal, credentials: 'same-origin', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   } catch {
     throw new Error('the server does not answer');
   }
@@ -57,6 +63,8 @@ const FR: Record<string, string> = {
   'this is too many': 'Trop nombreux',
   'this setting is not valid': 'Réglage refusé',
   'not while it is running': 'Impossible pendant le tournage',
+  'this camera does not answer': 'La caméra ne répond pas',
+  'there is no studio': 'Ce studio n’est plus dans le Core',
   'this camera has no picture': 'Cette caméra n’a pas d’image',
   'no show is open': 'Aucune émission ouverte',
   'no camera has a picture': 'Aucune caméra n’a d’image',

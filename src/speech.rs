@@ -15,7 +15,7 @@ use ort::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::App;
+use crate::{core::Core, hub::Hub};
 
 pub const NEED: &str = "studio.speech";
 /// La cadence que lit le modèle.
@@ -73,7 +73,7 @@ impl Speech {
     }
 
     /// Le modèle chargé, ou pourquoi il ne l'est pas.
-    fn load(&self, app: &App) -> Result<std::sync::MutexGuard<'_, Option<(Choice, Whisper)>>, String> {
+    fn load(&self, core: &Core) -> Result<std::sync::MutexGuard<'_, Option<(Choice, Whisper)>>, String> {
         let c = self.choice.lock().unwrap().clone().ok_or("no model")?;
         if !c.ready {
             return Err(c.why.unwrap_or_else(|| "the model is not ready".into()));
@@ -85,15 +85,15 @@ impl Speech {
             let w = Whisper::open(&c)?;
             tracing::info!("speech: {} loaded in {:.1} s ({})", c.model, t.elapsed().as_secs_f32(), w.on);
             let gpu = c.gpu.as_ref().map(|g| g.pci.clone());
-            let _ = app.core.post("/api/ai/loaded", &json!({ "need": NEED, "model": c.model, "gpu": gpu }));
+            let _ = core.post("/api/ai/loaded", &json!({ "need": NEED, "model": c.model, "gpu": gpu }));
             *m = Some((c, w));
         }
         Ok(m)
     }
 
     /// Ce qui est dit (16 kHz) ; None : pas compris.
-    pub fn write(&self, app: &App, pcm: &[f32]) -> Option<String> {
-        let mut m = self.load(app).inspect_err(|e| tracing::debug!("speech: {e}")).ok()?;
+    pub fn write(&self, core: &Core, pcm: &[f32]) -> Option<String> {
+        let mut m = self.load(core).inspect_err(|e| tracing::debug!("speech: {e}")).ok()?;
         let (_, w) = m.as_mut()?;
         let t = Instant::now();
         match w.write(pcm) {
@@ -114,15 +114,16 @@ impl Speech {
 }
 
 /// Le fil : le modèle est là pendant un tournage, et rendu trois minutes après.
-pub fn run(app: &std::sync::Arc<App>) {
+pub fn run(hub: &std::sync::Arc<Hub>) {
+    let app = &hub.shared;
     gentle();
     let mut seen: Option<Instant> = None;
     let mut told = String::new();
     loop {
-        if app.rolling() || app.guide.lock().unwrap().count.is_some() {
+        if hub.apps().iter().any(|a| a.rolling() || a.guide.lock().unwrap().count.is_some()) {
             seen = Some(Instant::now());
             if app.speech.ready() {
-                if let Err(e) = app.speech.load(app).map(|_| ()) {
+                if let Err(e) = app.speech.load(&app.core).map(|_| ()) {
                     if e != told {
                         tracing::warn!("WARN speech: {e}");
                         told = e;

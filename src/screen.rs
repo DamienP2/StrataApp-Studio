@@ -1,6 +1,6 @@
-//! L'écran du plateau (`/e/<code>`) : sans session, à une adresse qui ne se devine pas. Il ne montre que ce que le
+//! L'écran de retour (`/e/<code>`) : sans session, à une adresse qui ne se devine pas. Il ne montre que ce que le
 //! plateau voit déjà : le retour, l'essai, le décompte, la question à reprendre, le temps restant.
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 
 use axum::{
     extract::{Path, State, WebSocketUpgrade},
@@ -11,9 +11,9 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-use crate::{blocking, day, dests, guide, live, model::Show, now_ms, ApiResult, App};
+use crate::{blocking, day, dests, guide, hub::Hub, live, model::Show, now_ms, ApiResult, App};
 
-pub fn routes() -> Router<Arc<App>> {
+pub fn routes() -> Router<Arc<Hub>> {
     Router::new().route("/e/api/{code}/state", get(state)).route("/e/api/{code}/live", get(open))
 }
 
@@ -38,9 +38,10 @@ pub fn ready(app: &App) {
     }
 }
 
-fn known(app: &App, c: &str) -> ApiResult<()> {
-    let ours = app.config().screen.clone();
-    (!ours.is_empty() && c == ours).then_some(()).ok_or((StatusCode::NOT_FOUND, "nothing here".into()))
+/// Le studio dont c'est l'écran.
+fn known(hub: &Hub, c: &str) -> ApiResult<Arc<App>> {
+    let ours = |a: &Arc<App>| !c.is_empty() && a.config().screen == c;
+    hub.apps().into_iter().find(ours).ok_or((StatusCode::NOT_FOUND, "nothing here".into()))
 }
 
 /// L'heure prévue, la durée (minutes) : celles de Newsroom, sinon celle réglée.
@@ -56,7 +57,8 @@ pub fn next(app: &App, s: &Show) -> Option<String> {
     day::next(s, &d.get(&s.id)?.order, &app.guide.lock().unwrap().spoke)
 }
 
-fn view(app: &App) -> Value {
+/// Ce que montre l'écran : la page, et l'image de la sortie du serveur ([`crate::retour`]).
+pub fn view(app: &App) -> Value {
     let c = app.config();
     let s = c.current();
     let roll = app.roll.lock().unwrap().as_ref().map(|r| json!({ "at": r.zero, "live": is_live(app, r.live, s) }));
@@ -85,16 +87,16 @@ pub fn is_live(app: &App, live: Option<bool>, s: Option<&Show>) -> bool {
     })
 }
 
-async fn state(State(s): State<Arc<App>>, Path(c): Path<String>) -> ApiResult<Json<Value>> {
-    known(&s, &c)?;
+async fn state(State(h): State<Arc<Hub>>, Path(c): Path<String>) -> ApiResult<Json<Value>> {
+    let s = known(&h, &c)?;
+    s.watched.store(now_ms(), Ordering::Relaxed);
     let v = blocking(move || view(&s)).await?;
     Ok(Json(json!({ "now": now_ms(), "state": v })))
 }
 
 /// Ses images : le programme, et la caméra de la personne qui s'essaie.
-async fn open(State(s): State<Arc<App>>, Path(c): Path<String>, ws: WebSocketUpgrade) -> ApiResult<Response> {
-    known(&s, &c)?;
-    Ok(live::screen(s, ws))
+async fn open(State(h): State<Arc<Hub>>, Path(c): Path<String>, ws: WebSocketUpgrade) -> ApiResult<Response> {
+    Ok(live::screen(known(&h, &c)?, ws))
 }
 
 #[cfg(test)]

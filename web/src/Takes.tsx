@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dropdown, Modal, confirmDialog } from '@strata/ui';
 import { AudioLines, Download, Film, Play, Scissors, Send, Trash2, TriangleAlert } from 'lucide-react';
-import { api, report, said } from './api';
+import { api, here, report, said } from './api';
 import type { Props } from './App';
 import { Box } from './bits';
 import type { File, State, Take } from './types';
@@ -43,7 +43,7 @@ export function Takes({ w, can }: Props) {
   if (!t) return <main className="none wide"><div><Film size={40} /><p>Aucun enregistrement</p></div></main>;
   const ready = t.items.filter((i) => !i.busy && i.size);
   const cur = ready.find((i) => i.id === play) ?? ready.find((i) => /\.(mp4|m4a|wav)$/.test(i.file));
-  const url = (i: File, k: string) => `/api/takes/${t.id}/${i.id}/${k}`;
+  const url = (i: File, k: string) => here(`/api/takes/${t.id}/${i.id}/${k}`);
   const drop = async () => {
     if (!(await confirmDialog({ title: `Supprimer ${title(t)} ?`, message: `${day(t.at)}, ${hm(t.at)} : ${t.items.length} fichiers, ${size(t.items.reduce((n, i) => n + i.size, 0))}`, confirm: 'Supprimer', danger: true }))) return;
     api('DELETE', `/api/takes/${t.id}`).then(read, report);

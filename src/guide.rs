@@ -1,5 +1,5 @@
 //! Le parcours du journaliste : l'essai de chacun, le décompte, « On la refait », « Bon moment », l'image d'attente.
-//! L'écran du plateau montre la même chose. Les règles sont ici, sans horloge : `tick` reçoit l'instant et les voix.
+//! L'écran de retour montre la même chose. Les règles sont ici, sans horloge : `tick` reçoit l'instant et les voix.
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
@@ -12,10 +12,10 @@ use serde_json::{json, Value};
 use crate::{
     core::Hand,
     dests,
-    model::Show,
+    model::{Input, Show},
     new_id, now_ms, speech,
     takes::{self, Mark},
-    App,
+    ApiResult, App,
 };
 
 /// Le décompte.
@@ -210,6 +210,7 @@ pub fn tick(app: &Arc<App>, s: &Show, now: i64) {
         let a = app.air.lock().unwrap();
         (a.voices.clone(), a.loud.clone(), a.signal.clone())
     };
+    heads(app);
     let mut g = app.guide.lock().unwrap();
     let who = g.who.clone();
     if let Some(p) = s.people.iter().find(|p| p.id == who) {
@@ -254,6 +255,93 @@ pub fn tick(app: &Arc<App>, s: &Show, now: i64) {
     drop(g);
     for (m, at) in ends {
         app.takes.mark(&take, &m, |m| m.to = at - zero);
+    }
+}
+
+/// À l'improviste : un tournage prêt à partir, sans émission préparée.
+pub fn improvise(app: &App) -> ApiResult<()> {
+    let signal = app.air.lock().unwrap().signal.clone();
+    let seen = |i: &&Input| signal.contains(&i.id);
+    let has = |i: &Input| app.feeds.get(&i.id).map(|f| (f.source.video.is_some(), !f.source.audio.is_empty()));
+    let c = app.config();
+    let cams = c.inputs.iter().filter(|i| !i.source.starts_with("plugin/graphics/"));
+    let faces: Vec<String> =
+        cams.clone().filter(seen).filter(|i| has(i) == Some((true, true))).map(|i| i.id.clone()).collect();
+    let sound = cams.clone().find(|i| has(i) == Some((false, true))).map(|i| i.id.clone());
+    app.change(|c| {
+        c.improvise(&faces, sound);
+        Ok(())
+    })?;
+    *app.guide.lock().unwrap() = Default::default();
+    Ok(())
+}
+
+/// Une personne s'essaie (vide : plus personne) ; sa caméra motorisée revient sur elle.
+pub fn try_out(app: &App, who: &str) {
+    {
+        let mut g = app.guide.lock().unwrap();
+        // L'écran de retour revient au tournage du jour.
+        g.ended = 0;
+        if !who.is_empty() && g.tests.get(who).is_none_or(|t| t.state != "ok") {
+            g.tests.insert(who.into(), Test::fresh());
+        }
+        g.who = who.into();
+    }
+    let c = app.config();
+    if let Some(p) = c.current().and_then(|s| s.people.iter().find(|p| p.id == who)) {
+        app.heads.recall(&p.cam, &p.frame);
+    }
+}
+
+/// Le doigt qui cadre la personne qui s'essaie.
+pub fn frame(app: &App, v: [f32; 3]) -> Result<(), String> {
+    let who = app.guide.lock().unwrap().who.clone();
+    let c = app.config();
+    let p = c.current().and_then(|s| s.people.iter().find(|p| p.id == who)).ok_or("this is no longer here")?;
+    app.heads.drive(&p.cam, &p.id, v).then_some(()).ok_or("this camera does not answer".into())
+}
+
+/// Les caméras motorisées : le cadre que quelqu'un vient de recevoir se garde avec sa place ; celle qui est à
+/// l'antenne a son voyant.
+fn heads(app: &App) {
+    let st = app.studio();
+    let (on, rolling) = (app.air.lock().unwrap().cam.clone(), app.rolling());
+    for c in st.cameras.iter().filter(|c| c.kind == "ptz") {
+        app.heads.tally(&c.id, rolling && on == c.id);
+        let Some((who, frame)) = app.heads.framed(&c.id) else { continue };
+        let _ = app.change(|k| {
+            let l = k.current_mut().into_iter().flat_map(|s| &mut s.people);
+            l.filter(|p| p.id == who && p.cam == c.id).for_each(|p| p.frame = frame.clone());
+            Ok(())
+        });
+    }
+}
+
+/// Au début du tournage, chaque caméra motorisée est sur son cadre : celui de la seule personne qu'elle montre.
+fn place(app: &App) {
+    let c = app.config();
+    let Some(s) = c.current() else { return };
+    for p in &s.people {
+        if s.people.iter().filter(|x| x.cam == p.cam).count() == 1 {
+            app.heads.recall(&p.cam, &p.frame);
+        }
+    }
+}
+
+/// Un refus, dit simplement (les pages traduisent les leurs).
+pub fn said(e: &str) -> &str {
+    match e {
+        "no show is open" => "aucune émission ouverte",
+        "no camera has a picture" => "aucune caméra n’a d’image",
+        "this camera has no picture" => "cette caméra n’a pas d’image",
+        "the storage is full" => "le disque est plein",
+        "nobody has spoken yet" => "personne n’a encore parlé",
+        "it is already running" => "le tournage est déjà lancé",
+        "nothing is running" => "aucun tournage en cours",
+        "not while it is running" => "impossible pendant le tournage",
+        "no network output is linked" => "aucune sortie réseau reliée au programme",
+        "no encoding profile of the Core fits" => "aucun profil d’encodage du Core ne convient",
+        e => e,
     }
 }
 
@@ -302,7 +390,7 @@ pub fn mark(app: &Arc<App>, kind: &str) -> Result<(), String> {
         let text = p
             .filter(|_| question && app.speech.ready())
             .and_then(|p| app.ears.lock().unwrap().get(&p)?.cut(t.from - 700, t.to.min(t.from + 120_000) + 400))
-            .and_then(|pcm| app.speech.write(&app, &pcm))
+            .and_then(|pcm| app.speech.write(&app.core, &pcm))
             .map(|t| speech::short(&t))
             .unwrap_or_default();
         if let Some(r) = app.guide.lock().unwrap().redo.as_mut().filter(|r| r.mark == id) {
@@ -362,6 +450,7 @@ pub fn count(app: &Arc<App>, hand: Hand, by: String, live: bool) -> Result<(), S
         g.begin();
         g.count = Some((at, live));
     }
+    place(app);
     if live {
         app.out.hold(true);
     }
@@ -417,7 +506,7 @@ pub fn tail(app: &Arc<App>) {
     });
 }
 
-/// Ce que montrent la tablette et l'écran du plateau.
+/// Ce que montrent la tablette et l'écran de retour.
 pub fn view(app: &App) -> Value {
     let g = app.guide.lock().unwrap();
     json!({

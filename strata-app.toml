@@ -8,7 +8,7 @@ stations = ["outputs"]   # par poste (Core › Postes)
 prep = ["outputs"]       # préparer et passer à l'antenne : deux droits
 
 [requires]
-core = ">=0.5.224, <1"
+core = ">=0.5.225, <1"
 
 [run]
 command = "bin/strata-studio"
@@ -25,12 +25,16 @@ models = ["whisper-small"]
 notify = "/strata/ai"
 test = "/strata/ai/test"
 
-# Les caméras, les micros, les invités, l'habillage : une entrée par source reliée dans le Routage.
+# Les studios se règlent dans le Core (Exploitation › Studios) ; chacun est un bloc du Routage.
+[studios]
+path = "/strata/studios"
+
+# Une entrée par caméra réglée dans le Core, puis les micros, les invités, l'habillage reliés dans le Routage.
 [inputs]
 path = "/strata/inputs"
 multiple = true
 
-# Le programme, et le même sans habillage.
+# Par studio : le programme, le même sans habillage, l'écran de retour.
 [outputs]
 name = "Programme"
 kinds = ["stream", "ndi", "sdi", "2110"]
@@ -166,5 +170,5 @@ default = false
 [[rights]]
 id = "studio.setup"
 group = "Réglages"
-name = "Choisir les profils, l’image d’attente et l’écran du plateau"
+name = "Choisir les profils, l’image d’attente et l’écran de retour"
 default = false

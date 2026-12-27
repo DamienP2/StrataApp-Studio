@@ -16,10 +16,7 @@ use std::{
 };
 
 use axum::{
-    extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
-        State,
-    },
+    extract::ws::{Message, WebSocket, WebSocketUpgrade},
     response::Response,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -28,6 +25,7 @@ use serde_json::{json, Value};
 use tokio::sync::{broadcast, watch};
 
 use crate::{
+    hub::Room,
     now_ms,
     scale::{fast, fit, Fit, Pic, Plan, Rect, ALL},
     user::{self, User},
@@ -96,12 +94,22 @@ fn jpeg(p: &Pic, long: usize, quality: u8) -> Option<Vec<u8>> {
     let size = |a: usize| (a * long / pw.max(ph)).max(2) & !1;
     let (w, h) = (size(pw), size(ph));
     let mut b = vec![0u8; w * h * 2];
+    fill(p, &mut b, w, h);
+    small(&b, w, h, quality)
+}
+
+/// Une image, de quoi remplir `w` × `h` (UYVY).
+pub fn fill(p: &Pic, b: &mut [u8], w: usize, h: usize) {
     let (at, crop) = fit(Rect { x: 0, y: 0, w, h }, p.w, p.h, Fit::Fill);
-    Plan::new(at, crop, p, ALL).draw(p, &mut b, w * 2, 0..h, &mut Vec::new());
+    Plan::new(at, crop, p, ALL).draw(p, b, w * 2, 0..h, &mut Vec::new());
+}
+
+/// Une image UYVY en JPEG.
+pub fn small(b: &[u8], w: usize, h: usize, quality: u8) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(w * h / 6);
     let mut e = jpeg_encoder::Encoder::new(&mut out, quality);
     e.set_sampling_factor(jpeg_encoder::SamplingFactor::F_2_2);
-    e.encode_image(Uyvy { b: &b, w, h }).ok()?;
+    e.encode_image(Uyvy { b, w, h }).ok()?;
     Some(out)
 }
 
@@ -146,7 +154,7 @@ impl Shots {
 pub fn sources(app: &App) {
     let mut last: HashMap<String, u64> = HashMap::new();
     let mut next = Instant::now();
-    loop {
+    while !app.gone() {
         next = (next + PERIOD).max(Instant::now());
         std::thread::sleep(next - Instant::now());
         let now = now_ms();
@@ -208,12 +216,12 @@ fn levels(app: &App, of: &[String]) -> Value {
     json!(of.iter().filter_map(one).collect::<serde_json::Map<_, _>>())
 }
 
-pub async fn open(State(app): State<Arc<App>>, me: User, ws: WebSocketUpgrade) -> Response {
+pub async fn open(Room(app): Room, me: User, ws: WebSocketUpgrade) -> Response {
     let ears = me.can(user::LISTEN);
     ws.max_message_size(64 * 1024).on_upgrade(move |s| show(app, s, ears, true))
 }
 
-/// Pour l'écran du plateau : le programme et la caméra de qui s'essaie, sans le son.
+/// Pour l'écran de retour : le programme et la caméra de qui s'essaie, sans le son.
 pub fn screen(app: Arc<App>, ws: WebSocketUpgrade) -> Response {
     ws.max_message_size(4 * 1024).on_upgrade(move |s| show(app, s, false, false))
 }

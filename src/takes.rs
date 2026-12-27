@@ -254,7 +254,7 @@ fn wants(app: &App, s: &Show, guided: bool) -> Vec<Want> {
     let upright = guided && rec::upright(&app.profiles.read().unwrap(), &c.video).is_some();
     let on = |k: &str| s.record.iter().any(|r| r == k) || (guided && k == "pgm") || (upright && k == "vertical");
     let mut l = vec![];
-    let ours = |id: &str| Snd(vec![format!("{}/audio", mix::flow(id))], None, 0);
+    let ours = |id: &str| Snd(vec![format!("{}/audio", app.flow(id))], None, 0);
     for (kind, id, name) in [("pgm", "pgm", "Émission"), ("clean", "clean", "Sans habillage")] {
         if on(kind) {
             let kind = if kind == "pgm" { "pgm" } else { "clean" };
@@ -378,7 +378,7 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Resul
                 item.file = file_name(&format!("{} {n}", w.name), &ext);
             }
             let pic = match w.pic {
-                Some(PicOf::Programme(f)) => Some(Pic::Flow(mix::flow(f), v, 0)),
+                Some(PicOf::Programme(f)) => Some(Pic::Flow(app.flow(f), v, 0)),
                 Some(PicOf::Tall) => Some(Pic::Tall(app.out.tall(), v)),
                 Some(PicOf::Cam(cam)) => {
                     let flow = app.feeds.get(&cam).and_then(|f| f.source.video.clone()).unwrap_or_default();
@@ -423,7 +423,11 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Resul
         app.takes.edit(&id, |_| {});
     }
     let mut n = dress::Names { hand: hand.clone(), ..dress::Names::default() };
-    if s.dress.on && s.dress.names && !s.dress.item.is_empty() {
+    let named = s.dress.on && s.dress.names && !s.dress.item.is_empty();
+    if named && hand.user.is_empty() {
+        // Graphics agit au nom de quelqu'un : une touche n'est personne.
+        app.tell("Noms automatiques : seulement quand le tournage est lancé depuis une tablette ou un ordinateur");
+    } else if named {
         n.item = dress::items(&app.core, hand).ok().and_then(|l| l.into_iter().find(|i| i.id == s.dress.item));
         if n.item.is_none() {
             app.tell("Noms automatiques : cet habillage n’est plus dans Graphics");
@@ -480,6 +484,15 @@ pub fn stop(app: &App) -> Result<(), String> {
     });
     app.dests.wake.ring();
     tracing::info!("the show is over");
+    Ok(())
+}
+
+/// Termine, et laisse au direct le temps de finir.
+pub fn over(app: &Arc<App>) -> Result<(), String> {
+    stop(app)?;
+    if app.dests.ahead.load(std::sync::atomic::Ordering::SeqCst) {
+        crate::guide::tail(app);
+    }
     Ok(())
 }
 

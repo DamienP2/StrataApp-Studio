@@ -27,21 +27,28 @@ pub struct Person {
     /// Son micro (une entrée ; vide : aucun), et son canal (0 : tous).
     pub mic: String,
     pub channel: u8,
+    /// Le cadre de sa caméra motorisée ([`crate::ptz`]).
+    pub frame: String,
     /// Son invitation dans Call.
     pub invite: String,
 }
 
 impl Person {
     fn place(&self) -> Place {
-        Place { cam: self.cam.clone(), mic: self.mic.clone(), channel: self.channel }
+        Place { cam: self.cam.clone(), mic: self.mic.clone(), channel: self.channel, frame: self.frame.clone() }
     }
 
     pub fn first(&self) -> &str {
-        if unnamed(&self.name) {
-            return &self.name;
-        }
-        self.name.split_whitespace().next().unwrap_or("")
+        first(&self.name)
     }
+}
+
+/// Le prénom ; « Place 2 » reste entier.
+pub fn first(name: &str) -> &str {
+    if unnamed(name) {
+        return name;
+    }
+    name.split_whitespace().next().unwrap_or("")
 }
 
 /// Le nom d'une place, tant qu'on ne sait pas qui s'y assoit : « Place 2 ».
@@ -56,6 +63,8 @@ pub struct Place {
     pub cam: String,
     pub mic: String,
     pub channel: u8,
+    /// Le cadre de sa caméra motorisée ([`crate::ptz`]).
+    pub frame: String,
 }
 
 /// Où vont les fichiers d'une émission validée (serveur vide : nulle part).
@@ -151,7 +160,7 @@ pub struct Config {
     pub audio: String,
     /// Ceux qui sont déjà venus, les derniers d'abord.
     pub known: Vec<Known>,
-    /// Le code de l'écran du plateau (`/e/<code>`).
+    /// Le code de l'écran de retour (`/e/<code>`).
     pub screen: String,
 }
 
@@ -176,7 +185,7 @@ impl Config {
         l.extend(s.free.drain(..).map(|f| (false, f)));
         l.retain(|(_, p)| !p.cam.is_empty() || !p.mic.is_empty());
         if l.is_empty() {
-            l = faces.iter().map(|i| (false, Place { cam: i.clone(), mic: i.clone(), channel: 0 })).collect();
+            l = faces.iter().map(|i| (false, Place { cam: i.clone(), mic: i.clone(), ..Place::default() })).collect();
             if !at && l.is_empty() {
                 s.sound = sound.unwrap_or_default();
             }
@@ -188,6 +197,7 @@ impl Config {
             cam: p.cam,
             mic: p.mic,
             channel: p.channel,
+            frame: p.frame,
             ..Person::default()
         };
         s.people = l.into_iter().enumerate().map(who).collect();

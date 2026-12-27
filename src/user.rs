@@ -90,15 +90,19 @@ impl User {
         self.can(right).then_some(()).ok_or_else(|| (StatusCode::FORBIDDEN, format!("missing right: {right}")))
     }
 
-    /// Son poste met-il le programme à l'antenne ? Un administrateur, de partout.
-    pub fn airs(&self) -> bool {
-        self.admin || self.air.as_ref().is_none_or(|l| l.iter().any(|x| x == "*" || x == "pgm"))
+    /// Son poste met-il le programme de ce studio à l'antenne ? Un administrateur, de partout.
+    pub fn airs(&self, app: &crate::App) -> bool {
+        self.on(&app.channel("pgm"))
+    }
+
+    fn on(&self, channel: &str) -> bool {
+        self.admin || self.air.as_ref().is_none_or(|l| l.iter().any(|x| x == "*" || x == channel))
     }
 
     /// Ce droit, d'un poste qui a l'antenne.
-    pub fn need_air(&self, right: &str) -> crate::ApiResult<()> {
+    pub fn need_air(&self, app: &crate::App, right: &str) -> crate::ApiResult<()> {
         self.need(right)?;
-        self.airs().then_some(()).ok_or((StatusCode::FORBIDDEN, "this station is not on air".into()))
+        self.airs(app).then_some(()).ok_or((StatusCode::FORBIDDEN, "this station is not on air".into()))
     }
 
     /// A-t-il ce droit ? Un administrateur les a tous.
@@ -146,13 +150,15 @@ mod tests {
         assert_eq!((u.display.as_str(), u.can(RUN), u.can(FILES)), ("Ann Lévy", false, false));
         h.insert("x-strata-rights", "studio.access,studio.run".parse().unwrap());
         let u = User::from_headers(&h).unwrap();
-        assert!(u.can(RUN) && !u.can(FILES) && u.need(FILES).is_err() && u.airs());
+        assert!(u.can(RUN) && !u.can(FILES) && u.need(FILES).is_err() && u.on("pgm"));
         // Un ordinateur qui n'est pas un poste prépare, il ne met pas à l'antenne.
         h.insert("x-strata-station-outputs", "".parse().unwrap());
         let u = User::from_headers(&h).unwrap();
-        assert!(u.need(RUN).is_ok() && u.need_air(RUN).is_err());
+        assert!(u.need(RUN).is_ok() && !u.on("pgm"));
         h.insert("x-strata-station-outputs", "clean,pgm".parse().unwrap());
-        assert!(User::from_headers(&h).unwrap().need_air(RUN).is_ok());
+        let u = User::from_headers(&h).unwrap();
+        // Le programme d'un autre studio n'est pas le sien.
+        assert!(u.on("pgm") && !u.on("s-1.pgm"));
         assert_eq!(decode("100%é%"), "100%é%");
     }
     /// Les droits vérifiés ici sont ceux de la fiche, ni plus ni moins.

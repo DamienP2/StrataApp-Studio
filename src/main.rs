@@ -4,6 +4,7 @@
 mod api;
 mod core;
 mod day;
+mod deck;
 mod dests;
 mod director;
 mod dress;
@@ -11,11 +12,15 @@ mod engine;
 mod feeds;
 mod finish;
 mod guide;
+mod hub;
 mod key;
 mod live;
 mod mix;
 mod model;
+mod paint;
+mod ptz;
 mod rec;
+mod retour;
 mod scale;
 mod screen;
 mod speech;
@@ -30,17 +35,16 @@ use axum::{
     Router,
 };
 use model::Config;
-use serde_json::Value;
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
         Arc, Condvar, Mutex, RwLock,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use strata_mxl::Mxl;
+use tower::Layer;
 
 pub type ApiResult<T> = Result<T, (StatusCode, String)>;
 
@@ -83,11 +87,14 @@ impl Nudge {
     }
 }
 
+/// Un studio : ses réglages, sa réalisation, ses enregistrements. Ce qui est commun à tous se lit à travers lui.
 pub struct App {
+    pub id: String,
+    shared: Arc<hub::Shared>,
+    /// Ce que le Core règle.
+    studio: RwLock<Arc<hub::Studio>>,
     pub data_dir: PathBuf,
-    pub core: core::Core,
     config: RwLock<Arc<Config>>,
-    pub zone: RwLock<jiff::tz::TimeZone>,
     pub feeds: feeds::Feeds,
     pub shots: live::Shots,
     pub air: Mutex<engine::Air>,
@@ -100,29 +107,34 @@ pub struct App {
     /// Les émissions en train d'être fabriquées (%).
     pub making: Mutex<HashMap<String, u8>>,
     pub guide: Mutex<guide::Guide>,
-    pub speech: speech::Speech,
     /// Ce qu'a dit chaque micro (l'entrée, le canal).
     pub ears: Mutex<HashMap<(String, u8), guide::Tape>>,
     /// Les émissions du jour dans Newsroom.
     pub day: RwLock<HashMap<String, day::Slot>>,
-    /// Ce que le Core donne : les profils, les serveurs de fichiers, le disque plein, le serveur trop chargé.
-    pub profiles: RwLock<Vec<Value>>,
-    pub servers: RwLock<Vec<Value>>,
-    pub full: Mutex<bool>,
-    pub busy: Mutex<bool>,
     /// Ce qui n'a pas marché, pour les pages : quand, quoi.
     pub told: Mutex<VecDeque<(i64, String)>>,
-    wake: Nudge,
-    domain: Mutex<Option<String>>,
-    mxl: Mutex<(Option<Arc<Mxl>>, Option<String>)>,
+    /// Ses Stream Deck, par commande.
+    pub decks: Mutex<HashMap<String, Arc<deck::Deck>>>,
+    /// La dernière fois que l'écran de retour a demandé quelque chose (ms).
+    pub watched: AtomicI64,
+    /// Le studio n'est plus dans le Core : ses fils s'arrêtent.
+    gone: AtomicBool,
+}
+
+impl std::ops::Deref for App {
+    type Target = hub::Shared;
+    fn deref(&self) -> &hub::Shared {
+        &self.shared
+    }
 }
 
 impl App {
-    pub fn new(data_dir: PathBuf, takes: PathBuf, core: core::Core) -> App {
+    pub fn new(shared: Arc<hub::Shared>, studio: hub::Studio, data_dir: PathBuf, takes: PathBuf) -> App {
         App {
-            core,
+            id: studio.id.clone(),
+            shared,
+            studio: RwLock::new(Arc::new(studio)),
             config: RwLock::new(Arc::new(model::load(&data_dir))),
-            zone: RwLock::new(jiff::tz::TimeZone::system()),
             feeds: Default::default(),
             shots: Default::default(),
             air: Default::default(),
@@ -134,19 +146,34 @@ impl App {
             roll: Default::default(),
             making: Default::default(),
             guide: Default::default(),
-            speech: Default::default(),
             ears: Default::default(),
             day: Default::default(),
-            profiles: Default::default(),
-            servers: Default::default(),
-            full: Default::default(),
-            busy: Default::default(),
             told: Default::default(),
-            wake: Default::default(),
-            domain: Default::default(),
-            mxl: Mutex::default(),
+            decks: Default::default(),
+            watched: Default::default(),
+            gone: Default::default(),
             data_dir,
         }
+    }
+
+    pub fn gone(&self) -> bool {
+        self.gone.load(Ordering::Relaxed)
+    }
+
+    /// Ses fils.
+    fn start(self: &Arc<Self>) {
+        self.cut_short();
+        screen::ready(self);
+        let thread = |name: &str, f: fn(&Arc<App>)| {
+            let a = self.clone();
+            std::thread::Builder::new().name(name.into()).spawn(move || f(&a)).expect("a thread");
+        };
+        thread("std-programme", mix::run);
+        thread("std-regie", engine::run);
+        thread("std-son", |a| feeds::listen(a));
+        thread("std-vues", |a| live::sources(a));
+        thread("std-sorties", |a| dests::run(a));
+        thread("std-retour", retour::run);
     }
 
     /// Un tournage est en cours.
@@ -160,7 +187,6 @@ impl App {
         self.config().cams(s, has).map(str::to_string).collect()
     }
 
-    /// Quelque chose n'a pas marché : les pages le montrent.
     /// Studio vient de repartir alors qu'un tournage était en cours : la régie doit le savoir.
     fn cut_short(&self) {
         let cut = |t: &takes::Take| now_ms() - t.end < 120_000 && t.items.iter().any(|i| i.error == takes::STOPPED);
@@ -169,6 +195,7 @@ impl App {
         }
     }
 
+    /// Quelque chose n'a pas marché : les pages le montrent.
     pub fn tell(&self, m: &str) {
         let mut l = self.told.lock().unwrap();
         l.push_back((now_ms(), m.into()));
@@ -179,11 +206,6 @@ impl App {
 
     pub fn config(&self) -> Arc<Config> {
         self.config.read().unwrap().clone()
-    }
-
-    /// L'heure du serveur, dans son fuseau.
-    pub fn now(&self) -> jiff::Zoned {
-        jiff::Timestamp::now().to_zoned(self.zone.read().unwrap().clone())
     }
 
     /// Change ce qui est réglé : gardé sur le disque avant d'être pris.
@@ -201,91 +223,31 @@ impl App {
         Ok(r)
     }
 
-    /// MXL, ouvert au premier besoin sur le domaine que donne le Core (ou `STRATA_MXL_DOMAIN`).
-    pub fn mxl(&self) -> Option<Arc<Mxl>> {
-        let given = std::env::var("STRATA_MXL_DOMAIN").ok().filter(|d| !d.is_empty());
-        let domain = given.or_else(|| self.domain.lock().unwrap().clone())?;
-        let mut m = self.mxl.lock().unwrap();
-        if m.0.is_none() {
-            match Mxl::open_at(Path::new(&domain)) {
-                Ok(x) => m.0 = Some(Arc::new(x)),
-                Err(e) => {
-                    if m.1.as_ref() != Some(&e) {
-                        tracing::warn!("WARN MXL: {e}");
-                        m.1 = Some(e);
-                    }
+    /// Ses entrées reliées, et ses programmes, qui se regardent et s'écoutent comme une source.
+    fn follow(self: &Arc<Self>, l: &[core::Source]) {
+        let c = self.config();
+        let of = |i: &model::Input| l.iter().find(|s| s.key == i.source);
+        let mut want: Vec<_> = c.inputs.iter().filter_map(|i| Some((i.id.clone(), of(i)?.clone()))).collect();
+        for (k, _) in dests::CHANNELS {
+            let flow = self.flow(k);
+            let audio = if k == "screen" { vec![] } else { vec![format!("{flow}/audio")] };
+            want.push((k.into(), core::Source { audio, video: Some(flow), ..Default::default() }));
+        }
+        self.feeds.follow(self, want);
+        // Une caméra porte le nom donné dans le Core, les autres celui de leur source.
+        let st = self.studio();
+        let name = |i: &model::Input| {
+            let s = of(i).filter(|s| !s.name.is_empty() && s.name != i.name && st.camera(&i.id).is_none())?;
+            Some(s.name.clone())
+        };
+        if c.inputs.iter().any(|i| name(i).is_some()) {
+            let _ = self.change(|c| {
+                for i in &mut c.inputs {
+                    i.name = name(i).unwrap_or_else(|| i.name.clone());
                 }
-            }
+                Ok(())
+            });
         }
-        m.0.clone()
-    }
-
-    /// Revoir les sources maintenant.
-    pub fn poke(&self) {
-        self.wake.ring();
-    }
-}
-
-/// Suit les sources du Core et son fuseau, toutes les trois secondes.
-fn follow(app: &Arc<App>) {
-    let mut zone = String::new();
-    let mut n = 0u32;
-    loop {
-        if let Ok((l, domain)) = app.core.sources() {
-            *app.domain.lock().unwrap() = domain;
-            let c = app.config();
-            let of = |i: &model::Input| l.iter().find(|s| s.key == i.source);
-            let mut want: Vec<_> = c.inputs.iter().filter_map(|i| Some((i.id.clone(), of(i)?.clone()))).collect();
-            // Le programme se regarde et s'écoute comme une source.
-            for (k, _) in dests::CHANNELS {
-                let flow = mix::flow(k);
-                let ours =
-                    core::Source { audio: vec![format!("{flow}/audio")], video: Some(flow), ..Default::default() };
-                want.push((k.into(), ours));
-            }
-            app.feeds.follow(app, want);
-            if c.inputs.iter().any(|i| of(i).is_some_and(|s| !s.name.is_empty() && s.name != i.name)) {
-                let _ = app.change(|c| {
-                    for i in &mut c.inputs {
-                        if let Some(s) = l.iter().find(|s| s.key == i.source && !s.name.is_empty()) {
-                            i.name = s.name.clone();
-                        }
-                    }
-                    Ok(())
-                });
-            }
-        }
-        if n.is_multiple_of(20) {
-            if let Some(z) = app.core.timezone().filter(|z| *z != zone) {
-                if let Ok(t) = jiff::tz::TimeZone::get(&z) {
-                    *app.zone.write().unwrap() = t;
-                    zone = z;
-                }
-            }
-        }
-        if n.is_multiple_of(3) {
-            if let Ok(r) = app.core.runtime() {
-                let list = |k: &str| r[k].as_array().cloned().unwrap_or_default();
-                *app.profiles.write().unwrap() = list("profiles");
-                *app.servers.write().unwrap() = list("sends");
-                app.speech.set(&r["ai"][speech::NEED]);
-                if let Some(f) = r["storage"]["recordings"]["full"].as_bool() {
-                    *app.full.lock().unwrap() = f;
-                }
-            }
-            *app.busy.lock().unwrap() = app.core.busy();
-        }
-        if n.is_multiple_of(7) {
-            // Une réponse manquée n'efface pas le jour.
-            if let Some(d) = day::read(app, &app.config().shows) {
-                *app.day.write().unwrap() = d;
-            }
-        }
-        if !app.rolling() {
-            app.ears.lock().unwrap().clear();
-        }
-        n = n.wrapping_add(1);
-        app.wake.wait(Duration::from_secs(3));
     }
 }
 
@@ -332,8 +294,11 @@ fn takes_dir(core: &core::Core, data: &Path) -> PathBuf {
     dir.map_or_else(|| data.join("recordings"), PathBuf::from)
 }
 
-pub fn router(app: Arc<App>) -> Router {
-    Router::new().merge(strata::routes()).merge(api::routes()).merge(screen::routes()).fallback(web).with_state(app)
+pub fn router(hub: Arc<hub::Hub>) -> Router {
+    let all = Router::new().merge(strata::routes()).merge(api::routes()).merge(screen::routes());
+    // Avant de choisir la route : le studio sort de l'adresse.
+    let all = tower::util::MapRequestLayer::new(hub::pick).layer(all.fallback(web).with_state(hub));
+    Router::new().fallback_service(all)
 }
 
 #[tokio::main]
@@ -355,22 +320,16 @@ async fn main() {
     }
     let core = core::Core::new(&core_url);
     let dir = takes_dir(&core, &data_dir);
-    let app = Arc::new(App::new(data_dir, dir, core));
+    let hub = Arc::new(hub::Hub::new(Arc::new(hub::Shared::new(core)), data_dir, dir));
     tracing::info!("Strata Studio {} on {bind}, Core {core_url}", env!("CARGO_PKG_VERSION"));
-    type Work = Box<dyn FnOnce(&Arc<App>) + Send>;
-    let thread = |name: &str, f: Work| {
-        let a = app.clone();
-        std::thread::Builder::new().name(name.into()).spawn(move || f(&a)).expect("a thread");
+    let thread = |name: &str, f: fn(&Arc<hub::Hub>)| {
+        let h = hub.clone();
+        std::thread::Builder::new().name(name.into()).spawn(move || f(&h)).expect("a thread");
     };
-    app.cut_short();
-    screen::ready(&app);
-    thread("std-suivi", Box::new(follow));
-    thread("std-programme", Box::new(mix::run));
-    thread("std-regie", Box::new(engine::run));
-    thread("std-son", Box::new(|a| feeds::listen(a)));
-    thread("std-vues", Box::new(|a| live::sources(a)));
-    thread("std-sorties", Box::new(|a| dests::run(a)));
-    thread("std-parole", Box::new(speech::run));
+    hub.take(hub.remembered());
+    thread("std-suivi", hub::follow);
+    thread("std-parole", speech::run);
+    thread("std-cadreur", ptz::run);
     let listener = match tokio::net::TcpListener::bind(&bind).await {
         Ok(l) => l,
         Err(e) => {
@@ -381,7 +340,7 @@ async fn main() {
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM");
     // Les pages ouvertes ne retiennent pas l'arrêt.
     tokio::select! {
-        r = async { axum::serve(listener, router(app.clone())).await } => {
+        r = async { axum::serve(listener, router(hub.clone())).await } => {
             if let Err(e) = r {
                 tracing::error!("ERROR {e}");
             }
@@ -391,8 +350,15 @@ async fn main() {
     }
     // Les fichiers en cours se ferment proprement, les sorties sont rendues.
     let _ = blocking(move || {
-        takes::finish(&app, Duration::from_secs(8));
-        dests::give_back(&app);
+        std::thread::scope(|sc| {
+            for a in hub.apps() {
+                sc.spawn(move || {
+                    takes::finish(&a, Duration::from_secs(8));
+                    dests::give_back(&a);
+                    deck::stop(&a);
+                });
+            }
+        });
     })
     .await;
     std::process::exit(0);

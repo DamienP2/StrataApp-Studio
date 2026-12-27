@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { StatusPill, TopBar, UserMenu, confirmDialog, nameTab, toast } from '@strata/ui';
+import { Dropdown, StatusPill, TopBar, UserMenu, confirmDialog, nameTab, toast } from '@strata/ui';
 import { Clapperboard, Film, Settings, SlidersHorizontal, Tablet, Video } from 'lucide-react';
-import { api, follow, report } from './api';
+import { api, follow, report, setRoom } from './api';
 import { Direct } from './Direct';
 import { Journey } from './guide/Journey';
 import { connect } from './live';
@@ -28,14 +28,26 @@ export function App() {
   const [setup, setSetup] = useState(false);
   useEffect(() => {
     nameTab('strata-studio');
-    connect();
-    api<Me>('GET', '/api/me').then(setMe, report);
+    let off = () => {};
+    let on = true;
+    // D'abord son studio : tout le reste en dépend.
+    const ask = () =>
+      void api<Me>('GET', '/api/me').then(
+        (m) => {
+          if (!on) return;
+          setRoom(m.studio);
+          setMe(m);
+          connect();
+          off = follow(setW, setUp);
+        },
+        (e) => (report(e), on && setTimeout(ask, 3000)),
+      );
+    ask();
     const back = () => setPanel();
     const setPanel = () => setPage(here());
     addEventListener('hashchange', back);
-    return () => removeEventListener('hashchange', back);
+    return () => ((on = false), off(), removeEventListener('hashchange', back));
   }, []);
-  useEffect(() => follow(setW, setUp), []);
   // Ce qui n'a pas marché côté serveur, une fois.
   const told = useRef<number | null>(null);
   useEffect(() => {
@@ -63,13 +75,17 @@ export function App() {
   const at = page === 'enregistrements' && me && !files ? 'preparer' : page;
   const props = w && { w, can, airs: !!me?.airs, run, go };
   const user = me && <UserMenu name={me.user.display || me.user.name} role={me.user.admin ? 'Administrateur des serveurs' : undefined} onSignOut={() => (location.href = c ? `${c}?logout=1` : '/')} />;
-  if (!at) return w && me && <Journey w={w} can={can} airs={me.airs} end={<>{!up && <StatusPill connected={false} />}<button type="button" className="ib" title="Régie" aria-label="Régie" onClick={() => go(w.roll ? 'direct' : 'preparer')}><SlidersHorizontal size={18} /></button><span className="clk"><Clock /></span>{user}</>} />;
+  const pick = (id: string) => void (location.href = `/s/${id}/${location.hash.startsWith('#relire') ? '' : location.hash}`);
+  // La tablette d'un studio n'en change pas.
+  const rooms = me && me.studios.length > 1 && (me.own && !me.user.admin ? <span className="stsel">{me.studios.find((s) => s.id === me.studio)?.name}</span> : <Dropdown className="stsel" title="Studio" value={me.studio} options={me.studios.map((s) => ({ value: s.id, label: s.name }))} onChange={pick} />);
+  if (!at) return w && me && <Journey w={w} can={can} airs={me.airs} place={me.studios.find((s) => s.id === me.studio)?.name ?? 'Studio'} end={<>{rooms}{!up && <StatusPill connected={false} />}<button type="button" className="ib" title="Régie" aria-label="Régie" onClick={() => go(w.roll ? 'direct' : 'preparer')}><SlidersHorizontal size={18} /></button><span className="clk"><Clock /></span>{user}</>} />;
   return (
     <div className="ex amb">
       <TopBar
         module="Studio"
         end={me && (
           <>
+            {rooms}
             {!up && <StatusPill connected={false} />}
             <Clock />
             {user}

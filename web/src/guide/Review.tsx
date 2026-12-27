@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TopBar } from '@strata/ui';
 import { ArrowRight, Check, Pause, Play, Sparkles } from 'lucide-react';
-import { api, report, said } from '../api';
+import { api, here, report, said } from '../api';
 import type { Mark, Take } from '../types';
 import type { Trip } from './Journey';
 import { B, Steps, lasts, mmss, of } from './parts';
@@ -117,7 +117,7 @@ export function Review({ w, can, end, id, onClose }: Trip & { id: string; onClos
     <div className="tab">
       <TopBar module="Studio" end={end}><Steps on={4} /></TopBar>
       <div className="fin">
-        <div className="play">{r?.ready && film ? <video ref={video} src={`/api/takes/${id}/${film.id}/play`} preload="auto" playsInline onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onClick={flip} /> : <p className="mute">{r?.ready ? 'Ce format ne se lit pas dans la page' : 'L’enregistrement se ferme…'}</p>}
+        <div className="play">{r?.ready && film ? <video ref={video} src={here(`/api/takes/${id}/${film.id}/play`)} preload="auto" playsInline onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onClick={flip} /> : <p className="mute">{r?.ready ? 'Ce format ne se lit pas dans la page' : 'L’enregistrement se ferme…'}</p>}
           {r?.ready && film && <><div className="shade" /><button type="button" className={`pl ${playing ? 'going' : ''}`} aria-label={playing ? 'Pause' : 'Lire'} onClick={flip}>{playing ? <Pause size={24} fill="currentColor" strokeWidth={0} /> : <Play size={24} fill="currentColor" strokeWidth={0} />}</button><div className="tc"><b>{mmss(place)}</b><span>{mmss(kept)}</span></div></>}</div>
         <aside>
           <div className="tabs"><button type="button" className={tab === 'cuts' ? 'on' : ''} onClick={() => setTab('cuts')}>Passages retirés<small>{cuts.filter((m) => m.on).length}</small></button><button type="button" className={tab === 'good' ? 'on' : ''} onClick={() => setTab('good')}>Extraits<small>{good.filter((m) => m.on).length}</small></button></div>

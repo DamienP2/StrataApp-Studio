@@ -228,7 +228,7 @@ pub fn listen(app: &App) {
     let mut ears: HashMap<String, (Arc<Feed>, Ears)> = HashMap::new();
     let mut last = 0u64;
     let mut one = Vec::<f32>::new();
-    loop {
+    while !app.gone() {
         let Some(mxl) = app.mxl() else {
             std::thread::sleep(Duration::from_millis(500));
             continue;

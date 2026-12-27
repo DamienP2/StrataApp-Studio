@@ -19,6 +19,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
 rust-embed = { version = "8", features = ["mime-guess"] }
 mime_guess = "2"
+# Les textes de l’écran de retour et des Stream Deck (Inter, dans fonts/).
+fontdue = "0.9"
 jpeg-encoder = { version = "0.7", features = ["simd"] }
 # Le Core.
 ureq = { version = "3", default-features = false, features = ["json"] }

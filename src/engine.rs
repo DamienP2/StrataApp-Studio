@@ -61,6 +61,15 @@ pub enum Ask {
     Next,
 }
 
+/// Montre cette caméra (vide : prend le plan suivant).
+pub fn cut(app: &App, cam: &str) -> Result<(), String> {
+    if !cam.is_empty() && !app.air.lock().unwrap().signal.contains(cam) {
+        return Err("this camera has no picture".into());
+    }
+    app.asks.lock().unwrap().push(if cam.is_empty() { Ask::Next } else { Ask::Cut(cam.into()) });
+    Ok(())
+}
+
 impl Config {
     /// Les caméras de l'émission : ce qui a une image, sauf l'habillage et ce qu'on a écarté.
     pub fn cams<'a>(&'a self, s: &'a Show, video: impl Fn(&str) -> bool + 'a) -> impl Iterator<Item = &'a str> {
@@ -126,7 +135,7 @@ pub fn run(app: &Arc<App>) {
     let mut speaking: Vec<bool> = vec![];
     let (mut last, mut n) = (0u64, 0u64);
     let mut shape = Vec::new();
-    loop {
+    while !app.gone() {
         let (c, Some(mxl)) = (app.config(), app.mxl()) else {
             std::thread::sleep(Duration::from_millis(300));
             continue;

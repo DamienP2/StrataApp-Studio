@@ -2,6 +2,7 @@
 // est pas envoyé. Reconnecté tout seul.
 import { useEffect, useRef } from 'react';
 import { create } from 'zustand';
+import { here } from './api';
 
 /** La source qu'on écoute. */
 export const useSolo = create<{ solo: string | null }>(() => ({ solo: null }));
@@ -107,7 +108,7 @@ export function listen(id: string | null) {
 
 let started = false;
 
-export function connect(path = '/api/live') {
+export function connect(path = here('/api/live')) {
   if (started) return;
   started = true;
   const open = () => {
