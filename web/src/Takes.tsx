@@ -8,6 +8,9 @@ import { Box } from './bits';
 import type { File, State, Take } from './types';
 import { clock, day, hm, now, size } from './util';
 
+/** Le nom du dossier porte la date ; la page la dit déjà. */
+const title = (t: Take) => t.name.replace(/ \d{4}-\d\d-\d\d$/, '');
+
 function SendDialog({ w, t, items, onClose }: { w: State; t: Take; items: File[]; onClose: () => void }) {
   const [server, setServer] = useState(w.servers[0]?.id ?? '');
   const [dir, setDir] = useState('');
@@ -42,14 +45,14 @@ export function Takes({ w, can }: Props) {
   const cur = ready.find((i) => i.id === play) ?? ready.find((i) => /\.(mp4|m4a|wav)$/.test(i.file));
   const url = (i: File, k: string) => `/api/takes/${t.id}/${i.id}/${k}`;
   const drop = async () => {
-    if (!(await confirmDialog({ title: `Supprimer ${t.name} ?`, message: `${t.items.length} fichiers, ${size(t.items.reduce((n, i) => n + i.size, 0))}`, confirm: 'Supprimer', danger: true }))) return;
+    if (!(await confirmDialog({ title: `Supprimer ${title(t)} ?`, message: `${day(t.at)}, ${hm(t.at)} : ${t.items.length} fichiers, ${size(t.items.reduce((n, i) => n + i.size, 0))}`, confirm: 'Supprimer', danger: true }))) return;
     api('DELETE', `/api/takes/${t.id}`).then(read, report);
   };
   const plays = cur && /\.(mp4|m4a|wav)$/.test(cur.file);
   return (
     <>
       <main className="stm pre">
-        <div className="hd2"><h1>{t.name}</h1><span className="muted">{hm(t.at)} · {clock((t.end || now()) - t.at)} · {t.by}</span><span className="sp" />
+        <div className="hd2"><h1>{title(t)}</h1><span className="muted">{day(t.at)}, {hm(t.at)} · {clock((t.end || now()) - t.at)} · {t.by}</span><span className="sp" />
           {can('studio.files.send') && w.servers.length > 0 && ready.length > 0 && <button type="button" className="btn" onClick={() => setSend(ready)}><Send size={14} />Tout envoyer</button>}
           {can('studio.files.remove') && t.end > 0 && <button type="button" className="btn sq" title="Supprimer" aria-label="Supprimer" onClick={() => void drop()}><Trash2 size={15} /></button>}
         </div>
@@ -68,7 +71,7 @@ export function Takes({ w, can }: Props) {
         </Box>
       </main>
       <aside className="side tks">
-        {l.map((x) => <button key={x.id} type="button" className={x.id === t.id ? 'on' : ''} onClick={() => (setAt(x.id), setPlay(''))}><b>{x.name.replace(/ \d{4}-\d\d-\d\d$/, '')}</b><small>{day(x.at)}, {hm(x.at)}</small><span>{x.end ? clock(x.end - x.at) : <span className="pil air"><i />Tournage</span>}</span></button>)}
+        {l.map((x) => <button key={x.id} type="button" className={x.id === t.id ? 'on' : ''} onClick={() => (setAt(x.id), setPlay(''))}><b>{title(x)}</b><small>{day(x.at)}, {hm(x.at)}</small><span>{x.end ? clock(x.end - x.at) : <span className="pil air"><i />Tournage</span>}</span></button>)}
       </aside>
       {send && <SendDialog w={w} t={t} items={send} onClose={() => setSend(null)} />}
     </>

@@ -143,6 +143,14 @@ impl App {
     }
 
     /// Quelque chose n'a pas marché : les pages le montrent.
+    /// Studio vient de repartir alors qu'un tournage était en cours : la régie doit le savoir.
+    fn cut_short(&self) {
+        let cut = |t: &takes::Take| now_ms() - t.end < 120_000 && t.items.iter().any(|i| i.error == takes::STOPPED);
+        if self.takes.all().first().is_some_and(cut) {
+            self.tell("Studio a redémarré : le tournage s’est arrêté, ce qui était enregistré est gardé");
+        }
+    }
+
     pub fn tell(&self, m: &str) {
         let mut l = self.told.lock().unwrap();
         l.push_back((now_ms(), m.into()));
@@ -323,6 +331,7 @@ async fn main() {
         let a = app.clone();
         std::thread::Builder::new().name(name.into()).spawn(move || f(&a)).expect("a thread");
     };
+    app.cut_short();
     thread("std-suivi", Box::new(follow));
     thread("std-programme", Box::new(mix::run));
     thread("std-regie", Box::new(engine::run));

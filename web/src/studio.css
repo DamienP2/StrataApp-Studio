@@ -51,6 +51,8 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .edr { min-height: 0; display: grid; grid-template-columns: 190px minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); }
 .ib { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border: 0; border-radius: 7px; background: none; color: var(--text-3); }
 .ib:not(:disabled):hover { background: var(--hover); color: var(--text); }
+.duo { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 8px; }
+.one { display: grid; }
 .warn { color: #fb923c; }
 .btn.full { width: 100%; }
 .btn.lg { height: 44px; border-radius: 11px; font-size: 14px; }
@@ -208,4 +210,5 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .cams { grid-template-columns: 1fr 1fr; }
   .side { border: 0; border-top: 1px solid var(--line); }
   .fls { max-height: none; }
+  .hd2 .muted { display: none; }
 }

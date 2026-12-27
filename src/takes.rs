@@ -90,6 +90,9 @@ pub fn clean_dir(d: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
+/// Un fichier coupé par l'arrêt de Studio.
+pub const STOPPED: &str = "Studio s’est arrêté";
+
 impl Takes {
     pub fn open(dir: PathBuf) -> Takes {
         if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -103,7 +106,7 @@ impl Takes {
             // Studio s'est arrêté pendant le tournage : ce qui est écrit est gardé.
             if t.end == 0 || t.items.iter().any(|i| i.busy) {
                 for i in t.items.iter_mut().filter(|i| i.busy) {
-                    (i.busy, i.error) = (false, "Studio s’est arrêté".into());
+                    (i.busy, i.error) = (false, STOPPED.into());
                     i.size = p.join(&i.file).metadata().map_or(0, |m| m.len());
                 }
                 if t.end == 0 {

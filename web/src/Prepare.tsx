@@ -35,7 +35,7 @@ function PersonDialog({ w, s, p, save, onClose }: { w: State; s: Show; p: Person
         ) : (
           <>
             <div className="fl"><span>Caméra</span><Dropdown value={v.cam} options={[{ value: '', label: 'Aucune : vue sur le plan large' }, ...cams.map((i) => ({ value: i.id, label: i.name }))]} onChange={(cam) => set({ cam })} /></div>
-            <div className="fl"><span>Micro</span><div className="row"><Dropdown value={v.mic} options={[{ value: '', label: 'Aucun' }, ...mics.map((i) => ({ value: i.id, label: i.name }))]} onChange={(mic) => set({ mic, channel: 0 })} />{v.mic && <Dropdown value={String(v.channel)} options={['Tous les canaux', ...Array.from({ length: 8 }, (_, i) => `Canal ${i + 1}`)].map((label, i) => ({ value: String(i), label }))} onChange={(c) => set({ channel: +c })} />}</div>{v.mic && <Vu input={v.mic} channel={v.channel} />}</div>
+            <div className="fl"><span>Micro</span><div className={v.mic ? 'duo' : 'one'}><Dropdown value={v.mic} options={[{ value: '', label: 'Aucun' }, ...mics.map((i) => ({ value: i.id, label: i.name }))]} onChange={(mic) => set({ mic, channel: 0 })} />{v.mic && <Dropdown value={String(v.channel)} options={['Tous les canaux', ...Array.from({ length: 8 }, (_, i) => `Canal ${i + 1}`)].map((label, i) => ({ value: String(i), label }))} onChange={(c) => set({ channel: +c })} />}</div>{v.mic && <Vu input={v.mic} channel={v.channel} />}</div>
           </>
         )}
         <Switch checked={v.host} onChange={(host) => set({ host })} label="Mène l’émission" />
