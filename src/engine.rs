@@ -116,6 +116,7 @@ fn set(c: &Config, s: &Show, mics: &[Mic], signal: &HashSet<String>, video: impl
 
 pub fn run(app: &Arc<App>) {
     let mut d = Director::default();
+    let mut held: Held = None;
     let mut v = Voices::default();
     let mut ears: HashMap<String, (Vec<String>, Ear)> = HashMap::new();
     let mut eyes: HashMap<String, (String, Follow)> = HashMap::new();
@@ -201,13 +202,17 @@ pub fn run(app: &Arc<App>) {
                 signal.insert(i.id.clone());
             }
         }
-        step(app, &mut d, s, &mics, &set(&c, s, &mics, &signal, has), &speaking, signal);
+        step(app, (&mut d, &mut held), s, &mics, &set(&c, s, &mics, &signal, has), &speaking, signal);
     }
 }
 
+/// Une coupe décidée (caméra, raison, à la main) ; en attente, l'heure où elle se fait.
+type Cut = (String, String, bool);
+type Held = Option<(Cut, i64)>;
+
 fn step(
     app: &Arc<App>,
-    d: &mut Director,
+    (d, held): (&mut Director, &mut Held),
     s: &Show,
     mics: &[Mic],
     set: &Set,
@@ -234,9 +239,18 @@ fn step(
     } else {
         d.watch(now, speaking, pace);
     }
+    // Comme un réalisateur : le nom redescend, puis l'image change. À la main ou sans image, tout de suite.
+    let wait = |c: &Cut| !c.2 && !lost && dress::leave(app);
+    match cut.take() {
+        Some(c) if wait(&c) => *held = Some((c, held.as_ref().map_or(now + dress::GONE.as_millis() as i64, |h| h.1))),
+        Some(c) => (cut, *held) = (Some(c), None),
+        None if held.as_ref().is_some_and(|h| now >= h.1) => cut = held.take().map(|h| h.0),
+        None => {}
+    }
     let mut a = app.air.lock().unwrap();
     a.signal = signal;
-    if let Some((cam, why, hand)) = cut {
+    // Revenu entre-temps sur celle qui y est : rien à changer.
+    if let Some((cam, why, hand)) = cut.filter(|c| c.2 || c.0 != a.cam) {
         let who: Vec<String> = s.people.iter().filter(|p| p.cam == cam).map(|p| p.id.clone()).collect();
         (a.cam, a.since, a.why) = (cam.clone(), now, why.clone());
         a.log.push_front(Entry { at: now, cam, why, hand });

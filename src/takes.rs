@@ -355,6 +355,12 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str) -> Result<(), String> {
     tracing::info!("{by} started « {} » ({} files)", s.name, jobs.len());
     *roll = Some(Roll { id, show: s.id.clone(), at, by: by.into(), jobs });
     drop(roll);
+    // Qui est déjà seul à l'image a son nom aussi.
+    let cam = app.air.lock().unwrap().cam.clone();
+    let l: Vec<&str> = s.people.iter().filter(|p| p.cam == cam).map(|p| p.id.as_str()).collect();
+    if let [p] = l[..] {
+        dress::shown(app, p);
+    }
     let show = s.id.clone();
     let _ = app.change(|c| {
         c.shows.iter_mut().filter(|s| s.id == show).for_each(|s| s.last = at);

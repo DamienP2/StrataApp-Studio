@@ -16,6 +16,10 @@ use crate::{
 
 /// Laissé à l'image.
 const HOLD: Duration = Duration::from_secs(6);
+/// Moins longtemps, personne ne l'a lu : il reviendra au prochain plan.
+const READ: Duration = Duration::from_millis(2500);
+/// Le temps que le bandeau redescende.
+pub const GONE: Duration = Duration::from_millis(600);
 
 /// Un élément de Graphics qui porte des textes, et ceux qui reçoivent le nom et la fonction.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -23,6 +27,9 @@ pub struct Item {
     /// « canal/élément ».
     pub id: String,
     pub name: String,
+    /// Où il se pose : on le retire par sa zone.
+    #[serde(skip)]
+    pub zone: String,
     #[serde(skip)]
     pub fields: (String, Option<String>),
 }
@@ -35,6 +42,9 @@ pub struct Names {
     pub done: HashSet<String>,
     /// Le nom à l'image : un nouveau prend la place de l'ancien.
     pub turn: u64,
+    /// Un nom est à l'image ; il lui est demandé de partir.
+    pub up: bool,
+    pub leave: bool,
 }
 
 /// Les champs du nom et de la fonction d'un modèle.
@@ -68,11 +78,15 @@ pub fn items(core: &Core, hand: &Hand) -> Result<Vec<Item>, No> {
             continue;
         };
         let Ok(p) = get(&format!("/api/projects/{}", enc(p))) else { continue };
+        let on = get(&format!("/api/channels/{}/status", enc(id)))?;
+        let zone =
+            |k: &str| on["items"].as_array()?.iter().find(|i| i["id"] == k)?["zone"].as_str().map(str::to_string);
         for i in p["rundown"].as_array().into_iter().flatten() {
             let of = |t: &&Value| t["id"] == i["templateId"] || t["id"] == i["template_id"];
             let Some(f) = p["templates"].as_array().and_then(|l| l.iter().find(of)).and_then(fields) else { continue };
             if let (Some(k), Some(n)) = (i["id"].as_str(), i["name"].as_str()) {
-                out.push(Item { id: format!("{id}/{k}"), name: n.into(), fields: f });
+                let Some(zone) = zone(k) else { continue };
+                out.push(Item { id: format!("{id}/{k}"), name: n.into(), zone, fields: f });
             }
         }
     }
@@ -81,12 +95,20 @@ pub fn items(core: &Core, hand: &Hand) -> Result<Vec<Item>, No> {
 
 fn press(core: &Core, hand: &Hand, item: &Item, what: &str, body: Value) -> Result<Value, No> {
     let (channel, id) = item.id.split_once('/').unwrap_or_default();
+    let id = if what == "out" { &item.zone } else { id };
     core.ask("graphics", "POST", &format!("/api/v1/{}/{what}/{}", enc(channel), enc(id)), Some(&body), Some(hand))
 }
 
 /// Retire le bandeau : aussi au lancement, un nom d'avant peut y être resté.
 pub fn out(core: &Core, hand: &Hand, item: &Item) {
     let _ = press(core, hand, item, "out", json!({}));
+}
+
+/// L'image va changer : le nom qu'elle porte s'en va d'abord. Vrai : il y en a un.
+pub fn leave(app: &App) -> bool {
+    let mut n = app.names.lock().unwrap();
+    n.leave = n.up;
+    n.up
 }
 
 /// Quelqu'un vient d'être montré seul : son nom, s'il ne l'a pas encore eu.
@@ -114,20 +136,39 @@ pub fn shown(app: &Arc<App>, person: &str) {
         let turn = {
             let mut n = app.names.lock().unwrap();
             n.turn += 1;
+            (n.up, n.leave) = (true, false);
             n.turn
         };
         match press(&app.core, &hand, &item, "take", json!({ "data": data })) {
             Ok(_) => {
                 // Il part avec le visage : jamais le nom d'un autre.
                 let t = Instant::now();
-                while t.elapsed() < HOLD && app.rolling() && app.air.lock().unwrap().cam == p.cam {
+                // L'un puis l'autre : jamais les deux verrous ensemble.
+                let stays = || {
+                    let leave = app.names.lock().unwrap().leave;
+                    !leave && app.air.lock().unwrap().cam == p.cam
+                };
+                while t.elapsed() < HOLD && app.rolling() && stays() {
                     std::thread::sleep(Duration::from_millis(40));
                 }
-                if app.names.lock().unwrap().turn == turn {
+                let seen = t.elapsed() >= READ;
+                let mine = {
+                    let mut n = app.names.lock().unwrap();
+                    if !seen {
+                        n.done.remove(&p.id);
+                    }
+                    n.turn == turn
+                };
+                if mine {
                     out(&app.core, &hand, &item);
+                    std::thread::sleep(GONE);
                 }
             }
             Err(e) => app.tell(&format!("Nom de {} : {}", p.first(), e.1)),
+        }
+        let mut n = app.names.lock().unwrap();
+        if n.turn == turn {
+            (n.up, n.leave) = (false, false);
         }
     });
 }
