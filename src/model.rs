@@ -217,6 +217,11 @@ impl Config {
         self.known.truncate(300);
     }
 
+    /// Ce qui peut être un plan : ni l'habillage, ni l'ordinateur, ni les retours du mélangeur.
+    pub fn pictures(&self) -> impl Iterator<Item = &Input> + Clone {
+        self.inputs.iter().filter(|i| !i.source.starts_with("plugin/graphics/") && !crate::rig::is_extra(&i.id))
+    }
+
     pub fn input(&self, id: &str) -> Option<&Input> {
         self.inputs.iter().find(|i| i.id == id)
     }
@@ -246,6 +251,17 @@ pub fn load(dir: &Path) -> Config {
 pub fn write<T: Serialize>(file: &Path, v: &T) -> std::io::Result<()> {
     let tmp = file.with_extension("new");
     let mut f = std::fs::File::create(&tmp)?;
+    serde_json::to_writer_pretty(&mut f, v)?;
+    f.sync_all()?;
+    std::fs::rename(tmp, file)
+}
+
+/// Pareil, lisible de Studio seul.
+pub fn write_private<T: Serialize>(file: &Path, v: &T) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let tmp = file.with_extension("new");
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     serde_json::to_writer_pretty(&mut f, v)?;
     f.sync_all()?;
     std::fs::rename(tmp, file)

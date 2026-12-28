@@ -115,13 +115,13 @@ async fn link(State(h): State<Arc<Hub>>, me: User, Json(b): Json<Pick>) -> ApiRe
     Ok(Json(json!({ "id": id })))
 }
 
-/// La source d'une entrée : les émissions qui s'en servent la suivent. Vide : une caméra attend la suivante, une autre
+/// La source d'une entrée : les émissions qui s'en servent la suivent. Vide : une caméra (ou l'ordinateur) attend la suivante, une autre
 /// entrée s'en va.
 fn point(h: &Hub, id: &str, source: String) -> ApiResult<StatusCode> {
     let Some(a) = h.of_input(id) else {
         return if source.is_empty() { Ok(StatusCode::NO_CONTENT) } else { Err(bad("this input no longer exists")) };
     };
-    let camera = a.studio().camera(id).is_some();
+    let camera = a.studio().has(id);
     a.change(|c| {
         if source.is_empty() && !camera {
             c.inputs.retain(|i| i.id != id);

@@ -12,7 +12,10 @@ use std::{
 
 use serde_json::{json, Value};
 
-use crate::hub::{Camera, Hub};
+use crate::{
+    hub::{Camera, Hub},
+    sony::Accounts,
+};
 
 pub const PORT: u16 = 52381;
 /// Sans réponse depuis : elle n'est plus là.
@@ -33,6 +36,7 @@ enum Kind {
     Speeds,
     Place,
     Zoom,
+    Power,
     Act,
 }
 
@@ -47,6 +51,8 @@ struct Head {
     asked: Option<Instant>,
     heard: Option<Instant>,
     model: Option<u16>,
+    /// Allumée, ou en veille.
+    awake: Option<bool>,
     /// Les vitesses les plus grandes (horizontale, verticale).
     max: (u8, u8),
     /// Ce que veut le doigt (horizontal, vertical, zoom ; -1 à 1), et jusqu'à quand ; ce que fait la caméra.
@@ -74,6 +80,7 @@ impl Head {
             asked: None,
             heard: None,
             model: None,
+            awake: None,
             max: (0x18, 0x18),
             want: ([0.0; 3], Instant::now()),
             does: [0.0; 3],
@@ -91,7 +98,7 @@ impl Head {
     }
 
     fn forget(&mut self) {
-        (self.model, self.flight, self.lit, self.sent) = (None, None, None, None);
+        (self.model, self.flight, self.lit, self.sent, self.awake) = (None, None, None, None, None);
         self.queue.clear();
         self.does = [0.0; 3];
     }
@@ -165,6 +172,7 @@ impl Head {
         }
         if self.queue.is_empty() && self.heard.is_none_or(|t| now - t > Duration::from_millis(1500)) {
             self.queue.push_back((Kind::Model, vec![0x81, 0x09, 0x00, 0x02, 0xFF]));
+            self.queue.push_back((Kind::Power, vec![0x81, 0x09, 0x04, 0x00, 0xFF]));
         }
     }
 
@@ -194,6 +202,7 @@ impl Head {
                 }
                 self.model = Some(m);
             }
+            (Kind::Power, [0x90, 0x50, p, 0xFF]) => self.awake = Some(*p == 2),
             (Kind::Speeds, [0x90, 0x50, p, t, 0xFF]) => self.max = ((*p).max(1), (*t).max(1)),
             (Kind::Place, [0x90, 0x50, l @ .., 0xFF]) if l.len() == 10 => self.place = nibbles(l),
             (Kind::Zoom, [0x90, 0x50, l @ .., 0xFF]) if l.len() == 4 => {
@@ -282,12 +291,12 @@ pub struct Heads {
 impl Heads {
     /// Les caméras motorisées de tous les studios.
     pub fn set<'a>(&self, l: impl Iterator<Item = &'a Camera>) {
-        let want: HashMap<&str, &str> =
-            l.filter(|c| !c.address.is_empty()).map(|c| (c.id.as_str(), c.address.as_str())).collect();
+        let want: HashMap<String, String> =
+            l.filter(|c| !c.address.is_empty()).map(|c| (c.id.clone(), c.visca())).collect();
         let mut h = self.list.lock().unwrap();
-        h.retain(|id, x| want.get(id.as_str()) == Some(&x.address.as_str()));
+        h.retain(|id, x| want.get(id) == Some(&x.address));
         for (id, a) in want {
-            h.entry(id.into()).or_insert_with(|| Head::new(a));
+            h.entry(id).or_insert_with(|| Head::new(&a));
         }
     }
 
@@ -299,8 +308,25 @@ impl Heads {
         self.with(id, |h| h.online()) == Some(true)
     }
 
+    /// L'allume, ou la met en veille.
+    pub fn power(&self, id: &str, on: bool) {
+        let b = if on { 2 } else { 3 };
+        self.with(id, |h| {
+            h.queue.push_back((Kind::Act, vec![0x81, 0x01, 0x04, 0x00, b, 0xFF]));
+            h.queue.push_back((Kind::Power, vec![0x81, 0x09, 0x04, 0x00, 0xFF]));
+        });
+    }
+
+    /// Allumée ou en veille ; None : elle ne le dit pas.
+    pub fn awake(&self, id: &str) -> Option<bool> {
+        self.with(id, |h| h.awake.filter(|_| h.online())).flatten()
+    }
+
     /// Pour la page du Core.
-    pub fn said(&self, id: &str) -> Value {
+    pub fn said(&self, id: &str, accounts: &Accounts) -> Value {
+        if accounts.refused(id) {
+            return json!({ "online": false, "error": "Mot de passe refusé" });
+        }
         let blocked = *self.blocked.lock().unwrap();
         self.with(id, |h| {
             if h.online() {
@@ -440,7 +466,7 @@ mod tests {
         let h = Heads::default();
         let c = Camera { id: "c1".into(), kind: "ptz".into(), address: at.to_string(), ..Camera::default() };
         h.set([&c].into_iter());
-        assert_eq!(h.said("c1")["online"], false);
+        assert_eq!(h.said("c1", &Accounts::default())["online"], false);
         let mut seen: Vec<Vec<u8>> = vec![];
         let mut go = |h: &Heads, ms: u64| {
             let t = Instant::now();
@@ -461,6 +487,7 @@ mod tests {
                     [0x81, 0x09, 0x06, 0x12, _] => {
                         say([1, 0x11], &[0x90, 0x50, 0xF, 1, 2, 3, 4, 0, 0, 0xA, 0xB, 0xC, 0xFF])
                     }
+                    [0x81, 0x09, 0x04, 0x00, _] => say([1, 0x11], &[0x90, 0x50, 2, 0xFF]),
                     [0x81, 0x09, 0x04, 0x47, _] => say([1, 0x11], &[0x90, 0x50, 1, 2, 3, 4, 0xFF]),
                     _ => {
                         seen.push(body.to_vec());
@@ -472,7 +499,10 @@ mod tests {
             std::mem::take(&mut seen)
         };
         go(&h, 250);
-        assert_eq!(h.said("c1"), json!({ "online": true, "detail": "Sony FR7" }));
+        assert_eq!(h.said("c1", &Accounts::default()), json!({ "online": true, "detail": "Sony FR7" }));
+        h.power("c1", true);
+        let l = go(&h, 100);
+        assert!(l.contains(&vec![0x81, 1, 4, 0, 2, 0xFF]) && h.awake("c1") == Some(true), "{l:x?}");
         assert!(h.drive("c1", "claire", [1.0, 0.0, 0.0]));
         let l = go(&h, 100);
         assert!(l.contains(&vec![0x81, 1, 6, 1, 18, 1, 2, 3, 0xFF]), "{l:x?}");
@@ -493,6 +523,6 @@ mod tests {
         assert_eq!(l.iter().rfind(|b| b[..4] == [0x81, 1, 6, 1]).unwrap()[6..8], [3, 3]);
         // Débranchée.
         h.set([].into_iter());
-        assert_eq!(h.said("c1")["error"], "Adresse à donner");
+        assert_eq!(h.said("c1", &Accounts::default())["error"], "Adresse à donner");
     }
 }

@@ -11,6 +11,7 @@ mod dress;
 mod engine;
 mod feeds;
 mod finish;
+mod gear;
 mod guide;
 mod hub;
 mod key;
@@ -21,8 +22,10 @@ mod paint;
 mod ptz;
 mod rec;
 mod retour;
+mod rig;
 mod scale;
 mod screen;
+mod sony;
 mod speech;
 mod strata;
 mod takes;
@@ -115,6 +118,9 @@ pub struct App {
     pub told: Mutex<VecDeque<(i64, String)>>,
     /// Ses Stream Deck, par commande.
     pub decks: Mutex<HashMap<String, Arc<deck::Deck>>>,
+    /// Son mélangeur, ses enregistreurs.
+    pub desk: gear::Desk,
+    pub recorders: Mutex<HashMap<String, Arc<gear::Desk>>>,
     /// La dernière fois que l'écran de retour a demandé quelque chose (ms).
     pub watched: AtomicI64,
     /// Le studio n'est plus dans le Core : ses fils s'arrêtent.
@@ -150,6 +156,8 @@ impl App {
             day: Default::default(),
             told: Default::default(),
             decks: Default::default(),
+            desk: Default::default(),
+            recorders: Default::default(),
             watched: Default::default(),
             gone: Default::default(),
             data_dir,
@@ -174,6 +182,8 @@ impl App {
         thread("std-vues", |a| live::sources(a));
         thread("std-sorties", |a| dests::run(a));
         thread("std-retour", retour::run);
+        thread("std-melangeur", gear::mixer);
+        thread("std-enregistreurs", gear::hyperdeck::follow);
     }
 
     /// Un tournage est en cours.
@@ -237,7 +247,7 @@ impl App {
         // Une caméra porte le nom donné dans le Core, les autres celui de leur source.
         let st = self.studio();
         let name = |i: &model::Input| {
-            let s = of(i).filter(|s| !s.name.is_empty() && s.name != i.name && st.camera(&i.id).is_none())?;
+            let s = of(i).filter(|s| !s.name.is_empty() && s.name != i.name && !st.has(&i.id))?;
             Some(s.name.clone())
         };
         if c.inputs.iter().any(|i| name(i).is_some()) {
@@ -330,6 +340,7 @@ async fn main() {
     thread("std-suivi", hub::follow);
     thread("std-parole", speech::run);
     thread("std-cadreur", ptz::run);
+    thread("std-comptes", sony::run);
     let listener = match tokio::net::TcpListener::bind(&bind).await {
         Ok(l) => l,
         Err(e) => {

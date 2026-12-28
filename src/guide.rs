@@ -264,7 +264,7 @@ pub fn improvise(app: &App) -> ApiResult<()> {
     let seen = |i: &&Input| signal.contains(&i.id);
     let has = |i: &Input| app.feeds.get(&i.id).map(|f| (f.source.video.is_some(), !f.source.audio.is_empty()));
     let c = app.config();
-    let cams = c.inputs.iter().filter(|i| !i.source.starts_with("plugin/graphics/"));
+    let cams = c.pictures();
     let faces: Vec<String> =
         cams.clone().filter(seen).filter(|i| has(i) == Some((true, true))).map(|i| i.id.clone()).collect();
     let sound = cams.clone().find(|i| has(i) == Some((false, true))).map(|i| i.id.clone());

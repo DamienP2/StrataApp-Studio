@@ -214,8 +214,8 @@ pub fn grab(r: &VideoReader, t: u64, v: &Video, raw: &mut Vec<u8>, out: &mut Vec
 fn format(app: &App, mxl: &Mxl, s: &Show) -> Option<Video> {
     // Personne à table : n'importe quelle caméra reliée donne le format.
     let c = app.config();
-    let rest = c.inputs.iter().filter(|i| !i.source.starts_with("plugin/graphics/")).map(|i| i.id.clone());
-    app.cams(s).into_iter().chain(rest).find_map(|id| {
+    let l: Vec<String> = app.cams(s).into_iter().chain(c.pictures().map(|i| i.id.clone())).collect();
+    l.into_iter().find_map(|id| {
         let f = app.feeds.get(&id)?;
         let id = f.source.video.as_deref().and_then(flow_uuid)?;
         mxl.is_active(id).then(|| mxl.video_of(id)).flatten()

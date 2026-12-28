@@ -14,59 +14,11 @@ use axum::{
     extract::{FromRequestParts, Request},
     http::{request::Parts, StatusCode, Uri},
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use strata_mxl::Mxl;
 
-use crate::{core::Core, day, deck, dests, model, ptz, speech, takes, App, Nudge};
-
-/// Le studio de départ.
-pub const HOME: &str = "studio";
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(default)]
-pub struct Camera {
-    /// L'identifiant de son entrée.
-    pub id: String,
-    /// `ptz` (motorisée) ou `fixed`.
-    pub kind: String,
-    pub name: String,
-    pub address: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(default)]
-pub struct Control {
-    pub id: String,
-    /// `tablet`, `touch` ou `deck`.
-    pub kind: String,
-    pub name: String,
-    pub station: String,
-    pub address: String,
-}
-
-/// Un studio, tel que le Core le donne.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(default)]
-pub struct Studio {
-    pub id: String,
-    pub number: u32,
-    pub name: String,
-    pub cameras: Vec<Camera>,
-    pub controls: Vec<Control>,
-    /// L'écran de retour : `web` ou `output`.
-    pub screen: String,
-}
-
-impl Studio {
-    fn home() -> Studio {
-        Studio { id: HOME.into(), number: 1, name: "Studio 1".into(), screen: "web".into(), ..Studio::default() }
-    }
-
-    pub fn camera(&self, id: &str) -> Option<&Camera> {
-        self.cameras.iter().find(|c| c.id == id)
-    }
-}
+pub use crate::rig::{Camera, Mixer, Recorder, Studio, HOME};
+use crate::{core::Core, day, deck, dests, model, ptz, sony, speech, takes, App, Nudge};
 
 /// Ce que tous les studios partagent.
 pub struct Shared {
@@ -80,6 +32,8 @@ pub struct Shared {
     pub busy: Mutex<bool>,
     /// Les caméras motorisées, de tous les studios : elles répondent toutes au même port.
     pub heads: ptz::Heads,
+    /// Leurs comptes.
+    pub accounts: sony::Accounts,
     wake: Nudge,
     domain: Mutex<Option<String>>,
     mxl: Mutex<(Option<Arc<Mxl>>, Option<String>)>,
@@ -96,6 +50,7 @@ impl Shared {
             full: Default::default(),
             busy: Default::default(),
             heads: Default::default(),
+            accounts: Default::default(),
             wake: Default::default(),
             domain: Default::default(),
             mxl: Default::default(),
@@ -210,7 +165,8 @@ impl Hub {
             std::thread::spawn(move || a.end());
         }
         self.shared.heads.set(l.iter().flat_map(|s| &s.cameras).filter(|c| c.kind == "ptz"));
-        if let Err(e) = model::write(&self.cache(), &l) {
+        // Il porte les mots de passe des appareils.
+        if let Err(e) = model::write_private(&self.cache(), &l) {
             tracing::error!("ERROR the studios are not kept: {e}");
         }
         self.shared.poke();
@@ -295,14 +251,14 @@ impl App {
         let was = std::mem::replace(&mut *self.studio.write().unwrap(), Arc::new(s.clone()));
         let _ = self.change(|c| {
             // Une caméra retirée du Core emporte son entrée ; les autres entrées (micros, invités) restent.
-            c.inputs.retain(|i| s.camera(&i.id).is_some() || was.camera(&i.id).is_none());
+            c.inputs.retain(|i| s.has(&i.id) || !was.has(&i.id));
             let mut l: Vec<model::Input> = vec![];
-            for k in &s.cameras {
-                let mut i = c.input(&k.id).cloned().unwrap_or_default();
-                (i.id, i.name) = (k.id.clone(), k.name.clone());
+            for (id, name) in s.inputs() {
+                let mut i = c.input(&id).cloned().unwrap_or_default();
+                (i.id, i.name) = (id, name);
                 l.push(i);
             }
-            l.extend(c.inputs.drain(..).filter(|i| s.camera(&i.id).is_none()));
+            l.extend(c.inputs.drain(..).filter(|i| !s.has(&i.id)));
             c.inputs = l;
             Ok(())
         });
@@ -335,12 +291,23 @@ impl App {
         let s = self.studio();
         let signal = self.air.lock().unwrap().signal.clone();
         let cameras = s.cameras.iter().map(|c| {
-            let v = if c.kind == "ptz" { self.heads.said(&c.id) } else { json!({ "online": signal.contains(&c.id) }) };
+            let v = if c.kind == "ptz" {
+                self.heads.said(&c.id, &self.accounts)
+            } else {
+                json!({ "online": signal.contains(&c.id) })
+            };
             (c.id.clone(), v)
         });
         let decks = self.decks.lock().unwrap();
         let controls = decks.iter().map(|(id, d)| (id.clone(), d.said()));
+        let recorders = self.recorders.lock().unwrap();
+        let recorders = recorders.iter().map(|(id, d)| {
+            let s = d.seen();
+            (id.clone(), json!({ "online": s.online, "detail": s.detail, "error": s.error, "auth": s.auth }))
+        });
         json!({
+            "mixer": if s.mixer.on() { self.desk.view() } else { Value::Null },
+            "recorders": recorders.collect::<serde_json::Map<_, _>>(),
             "cameras": cameras.collect::<serde_json::Map<_, _>>(),
             "controls": controls.collect::<serde_json::Map<_, _>>(),
             "screen": { "online": crate::now_ms() - self.watched.load(Ordering::Relaxed) < 5000, "url": format!("/e/{}", self.config().screen) },

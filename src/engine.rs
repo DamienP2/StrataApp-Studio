@@ -73,7 +73,7 @@ pub fn cut(app: &App, cam: &str) -> Result<(), String> {
 impl Config {
     /// Les caméras de l'émission : ce qui a une image, sauf l'habillage et ce qu'on a écarté.
     pub fn cams<'a>(&'a self, s: &'a Show, video: impl Fn(&str) -> bool + 'a) -> impl Iterator<Item = &'a str> {
-        let ids = self.inputs.iter().filter(|i| !i.source.starts_with("plugin/graphics/")).map(|i| i.id.as_str());
+        let ids = self.pictures().map(|i| i.id.as_str());
         // Une caméra qui ne cadre qu'une place libre ne montre qu'une chaise.
         let chair = |id: &str| s.free.iter().any(|f| f.cam == id) && !s.people.iter().any(|p| p.cam == id);
         ids.filter(move |id| *id != s.dress.input && !s.off.iter().any(|o| o == id) && !chair(id) && video(id))
