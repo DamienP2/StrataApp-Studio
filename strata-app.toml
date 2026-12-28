@@ -25,7 +25,7 @@ models = ["whisper-small"]
 notify = "/strata/ai"
 test = "/strata/ai/test"
 
-# Les studios se règlent dans le Core (Exploitation › Studios) ; chacun est un bloc du Routage.
+# Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio) ; chacun est un bloc du Routage.
 [studios]
 path = "/strata/studios"
 

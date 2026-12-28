@@ -1,4 +1,4 @@
-//! Les studios du Core (Réglages › Exploitation › Studios), un moteur ([`App`]) par studio : ses émissions, sa
+//! Les studios du Core (Réglages › Strata Studio), un moteur ([`App`]) par studio : ses émissions, sa
 //! réalisation, ses enregistrements. Ce qui ne dépend d'aucun (le Core, MXL, les profils, le modèle de parole) est
 //! commun ([`Shared`]).
 //!

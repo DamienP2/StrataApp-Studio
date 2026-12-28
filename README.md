@@ -22,7 +22,7 @@ La réalisation automatique d'une émission de plateau : Studio écoute les micr
 - **Habillage** : l'image de Graphics par-dessus le programme, et le nom de chacun la première fois qu'il est seul à
   l'image.
 
-Les studios se règlent dans le Core (Exploitation › Studios) : leur nom, leur numéro, leurs caméras fixes ou motorisées
+Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio) : leur nom, leur numéro, leurs caméras fixes ou motorisées
 (Sony FR7, BRC-AM7), ce qui les commande, leur écran de retour. Chacun a ses émissions, ses enregistrements et son bloc
 dans le Routage. Une caméra motorisée se cadre au doigt pendant l'essai ; le cadre se garde avec la place. Dans la
 caméra, VISCA over IP doit être allumé.
