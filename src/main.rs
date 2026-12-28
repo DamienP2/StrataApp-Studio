@@ -134,6 +134,9 @@ pub struct App {
     /// L'ambiance lumière en cours ; ce qui n'a pas marché.
     pub scene: Mutex<String>,
     pub dark: Mutex<Option<String>>,
+    /// Le node DMX, quand Studio le pilote ; ce qui répond (None : on ne peut pas le savoir).
+    pub dmx: gear::dmx::Dmx,
+    pub lamps: Mutex<Option<bool>>,
     /// L'allumage et l'extinction ; le dernier geste sur ce studio (ms).
     pub power: power::Power,
     pub active: AtomicI64,
@@ -179,6 +182,8 @@ impl App {
             asked: Default::default(),
             scene: Default::default(),
             dark: Default::default(),
+            dmx: Default::default(),
+            lamps: Default::default(),
             power: Default::default(),
             active: AtomicI64::new(now_ms()),
             watched: Default::default(),
@@ -194,6 +199,9 @@ impl App {
     /// Ses fils.
     fn start(self: &Arc<Self>) {
         self.cut_short();
+        if self.lit() {
+            *self.scene.lock().unwrap() = self.config().scene.clone();
+        }
         screen::ready(self);
         let thread = |name: &str, f: fn(&Arc<App>)| {
             let a = self.clone();
@@ -207,6 +215,8 @@ impl App {
         thread("std-retour", retour::run);
         thread("std-melangeur", gear::mixer);
         thread("std-enregistreurs", gear::hyperdeck::follow);
+        thread("std-lumieres", gear::dmx::run);
+        thread("std-node", gear::lights::watch);
         thread("std-allumage", power::watch);
         thread("std-jingles", insert::follow);
     }

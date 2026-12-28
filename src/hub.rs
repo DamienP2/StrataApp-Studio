@@ -310,6 +310,7 @@ impl App {
         });
         json!({
             "mixer": if s.mixer.on() { self.desk.view() } else { Value::Null },
+            "lights": self.lamps.lock().unwrap().map(|on| json!({ "online": on })),
             "recorders": recorders.collect::<serde_json::Map<_, _>>(),
             "cameras": cameras.collect::<serde_json::Map<_, _>>(),
             "controls": controls.collect::<serde_json::Map<_, _>>(),

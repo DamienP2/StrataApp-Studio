@@ -4,6 +4,7 @@
 //! Studio commande le mélangeur : la réalisation automatique y fait ses coupes. Une coupe faite dessus par quelqu'un
 //! d'autre se voit ([`Desk::foreign`]) : il a pris la main.
 pub mod atem;
+pub mod dmx;
 pub mod ftp;
 pub mod hyperdeck;
 pub mod lights;

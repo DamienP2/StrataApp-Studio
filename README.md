@@ -37,6 +37,10 @@ ce qui se passe à l'allumage et à la fin. Chacun a ses émissions, ses enregis
 dans le Routage. Une caméra motorisée se cadre au doigt pendant l'essai ; le cadre se garde avec la place. Dans la
 caméra, VISCA over IP doit être allumé.
 
+Les lumières (onglet Lumières de chaque studio) : une ambiance déjà faite dans grandMA3 onPC ou CueCore 2 et 3, ou un
+node DMX que Studio pilote lui-même, en sACN ou en Art-Net, avec son plan d'adressage et ses ambiances. Un node
+grandMA3 doit d'abord passer en mode grandMA2. Studio éteint n'envoie plus rien : une console reprend le plateau.
+
 Les caméras, les micros, Graphics et les sorties se relient dans le Routage du Core. Le programme est au format de la
 première caméra. Les vidéos sont encodées avec un profil du Core.
 

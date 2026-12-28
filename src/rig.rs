@@ -83,16 +83,46 @@ doc! {
         dir: String,
         records: Vec<String>,
     }
+    /// Un projecteur du plan d'adressage : ce que commande chacun de ses canaux, dans l'ordre.
+    Fixture {
+        id: String,
+        name: String,
+        model: String,
+        universe: u16,
+        address: u16,
+        channels: Vec<String>,
+        /// Les kelvins de son canal `cct`, à 0 et à 255.
+        white: [u16; 2],
+    }
+    /// Un projecteur dans une ambiance (0 à 100, en kelvins ou d'une couleur).
+    Look {
+        fixture: String,
+        level: u8,
+        white: u16,
+        color: String,
+    }
+    /// Une ambiance : une cue d'une séquence (grandMA3) ou d'un playback (CueCore), ou ce que donne chaque projecteur.
     Scene {
         id: String,
         name: String,
         sequence: u32,
         cue: String,
+        /// En millisecondes.
+        fade: u32,
+        looks: Vec<Look>,
     }
     Lights {
+        /// `ma3`, `node`, `cuecore` ; vide : aucune.
         kind: String,
         address: String,
         port: u16,
+        /// `sacn` ou `artnet`.
+        protocol: String,
+        multicast: bool,
+        priority: u8,
+        fixtures: Vec<Fixture>,
+        /// Pour éteindre : une commande de grandMA3 ; `all` : tous les playbacks de CueCore.
+        off: String,
         scenes: Vec<Scene>,
     }
     /// Ce que fait chaque appareil (vide : rien).

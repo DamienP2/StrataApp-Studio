@@ -189,6 +189,8 @@ pub struct Config {
     pub screen: String,
     /// Le studio est allumé depuis (ms ; 0 : au repos).
     pub lit: i64,
+    /// L'ambiance lumière en cours, pour la reprendre si Studio repart.
+    pub scene: String,
 }
 
 impl Config {

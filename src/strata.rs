@@ -25,6 +25,7 @@ pub fn routes() -> Router<Arc<Hub>> {
     Router::new()
         .route("/strata/access", get(access))
         .route("/strata/studios", get(plugged).post(studios))
+        .route("/strata/studios/lights", post(lights))
         .route("/strata/changed", post(changed))
         .route("/strata/inputs", get(inputs).post(link))
         .route("/strata/inputs/{id}", put(relink).delete(unlink))
@@ -56,6 +57,13 @@ struct List {
 /// Les studios réglés dans le Core ; leurs entrées sont là dès la réponse.
 async fn studios(State(h): State<Arc<Hub>>, Json(b): Json<List>) -> ApiResult<StatusCode> {
     blocking(move || h.take(b.studios)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Un essai de lumières depuis les réglages.
+async fn lights(State(h): State<Arc<Hub>>, Json(b): Json<crate::gear::lights::Try>) -> ApiResult<StatusCode> {
+    let a = h.get(&b.studio).ok_or_else(|| bad("save the studio first"))?;
+    blocking(move || a.try_lights(b)).await?.map_err(|e| bad(&e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 

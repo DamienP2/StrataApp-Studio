@@ -14,7 +14,7 @@ Rust (axum) + React (`web/`, @strata/ui). Textes et commits en français.
 - `src/dests.rs` : les sorties données par le Core ; les diffusions ne partent que pendant le tournage.
 - `src/hub.rs` : les studios réglés dans le Core, un moteur (`App`) par studio ; `/s/<studio>/…` dit lequel.
 - `src/power.rs` : allumer, éteindre, l'extinction seule. Au repos, rien n'est commandé.
-- `src/gear/` : vMix, ATEM, HyperDeck (et son FTP), la console de lumières ; `src/lead.rs` : qui réalise, l'automatique ou
+- `src/gear/` : vMix, ATEM, HyperDeck (et son FTP), les lumières (grandMA3 et CueCore dans `lights.rs`, un node DMX piloté en direct dans `dmx.rs`) ; `src/lead.rs` : qui réalise, l'automatique ou
   quelqu'un sur le mélangeur ; `src/rig.rs` : le studio tel que le Core le règle.
 - `src/insert.rs` : l'ordinateur et les jingles (ouverts d'avance, pour partir aussitôt) ; `src/calls.rs` : les invités de Call.
 - `src/finish.rs`, `src/project.rs` : l'émission montée, le MP3, le projet de montage.

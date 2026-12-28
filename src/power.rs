@@ -139,6 +139,9 @@ fn check(app: &App, id: &str) -> Option<Said> {
             (!st.lights.kind.is_empty() && !on.lights.is_empty()).then_some(())?;
             let scene = app.scene.lock().unwrap().clone();
             let name = st.lights.scenes.iter().find(|s| s.id == scene).map(|s| format!("Ambiance {}", s.name));
+            if *app.lamps.lock().unwrap() == Some(false) {
+                return Some(Err("Ne répondent pas".into()));
+            }
             app.dark.lock().unwrap().clone().map_or(Ok(name.unwrap_or("Prêtes".into())), Err)
         }
         "cameras" => {
