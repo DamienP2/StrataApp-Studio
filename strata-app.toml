@@ -8,7 +8,7 @@ stations = ["outputs"]   # par poste (Core › Postes)
 prep = ["outputs"]       # préparer et passer à l'antenne : deux droits
 
 [requires]
-core = ">=0.5.227, <1"
+core = ">=0.5.229, <1"
 
 [run]
 command = "bin/strata-studio"
@@ -34,7 +34,7 @@ path = "/strata/studios"
 path = "/strata/inputs"
 multiple = true
 
-# Par studio : PGM, CLEAN (sans habillage), l'écran de contrôle.
+# Par studio : PGM, CLEAN (sans habillage), l'écran de contrôle, un canal par écran du plateau.
 [outputs]
 name = "PGM"
 kinds = ["stream", "ndi", "sdi", "2110"]
@@ -50,9 +50,12 @@ rate = 100
 usage = "/strata/storage/recordings"
 full = "/strata/storage/full"
 
-# Les serveurs de fichiers du Core où vont les enregistrements.
+# Les serveurs de fichiers du Core où vont les enregistrements, et ceux où l'on prend des médias.
 [sends]
 name = "Envoi des enregistrements"
+
+[reads]
+name = "Médias des émissions"
 
 [[rights]]
 id = "studio.access"
@@ -100,9 +103,16 @@ was = ["studio.cut", "studio.run"]
 [[rights]]
 id = "studio.jingle"
 group = "Pendant l’émission"
-name = "Lancer un jingle"
+name = "Lancer un média à l’antenne"
 default = false
 was = ["studio.cut", "studio.run"]
+
+[[rights]]
+id = "studio.screens"
+group = "Pendant l’émission"
+name = "Envoyer un média sur un écran du plateau"
+default = false
+was = ["studio.jingle"]
 
 [[rights]]
 id = "studio.guests"
@@ -163,7 +173,7 @@ default = false
 [[rights]]
 id = "studio.jingles"
 group = "Préparation"
-name = "Ajouter et retirer les jingles"
+name = "Ajouter et retirer les médias"
 default = false
 was = ["studio.dress"]
 

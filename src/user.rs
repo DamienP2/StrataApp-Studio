@@ -63,16 +63,18 @@ pub const DOWNLOAD: &str = "studio.files.download";
 pub const EXPORT: &str = "studio.files.send";
 pub const REMOVE: &str = "studio.files.remove";
 pub const SETUP: &str = "studio.setup";
-/// Allumer, éteindre ; l'ordinateur ; lancer un jingle ; les invités de Call ; l'ambiance ; ajouter des jingles.
+/// Allumer, éteindre ; l'ordinateur ; lancer un média ; les invités de Call ; l'ambiance ; ajouter des médias.
 pub const POWER: &str = "studio.power";
 pub const COMPUTER: &str = "studio.computer";
 pub const JINGLE: &str = "studio.jingle";
 pub const GUESTS: &str = "studio.guests";
 pub const LIGHTS: &str = "studio.lights";
 pub const JINGLES: &str = "studio.jingles";
-pub const RIGHTS: [&str; 25] = [
-    POWER, RUN, REDO, HOLD, CUT, COMPUTER, JINGLE, GUESTS, LIGHTS, PACE, LISTEN, PEOPLE, INVITE, RECORD, SEND, DRESS,
-    JINGLES, SHOWS, DROP, FILES, FINISH, DOWNLOAD, EXPORT, REMOVE, SETUP,
+/// Envoyer un média sur un écran du plateau.
+pub const SCREENS: &str = "studio.screens";
+pub const RIGHTS: [&str; 26] = [
+    POWER, RUN, REDO, HOLD, CUT, COMPUTER, JINGLE, SCREENS, GUESTS, LIGHTS, PACE, LISTEN, PEOPLE, INVITE, RECORD, SEND,
+    DRESS, JINGLES, SHOWS, DROP, FILES, FINISH, DOWNLOAD, EXPORT, REMOVE, SETUP,
 ];
 
 impl User {

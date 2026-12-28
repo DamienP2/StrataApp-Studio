@@ -2,8 +2,10 @@
 // et le temps. `src/retour.rs` dessine la même chose pour une sortie du serveur.
 import { useEffect, useState } from 'react';
 import { Check, RotateCcw } from 'lucide-react';
+import type { LookDoc, StudioSet } from '../plateau/set';
+import { Room, label, type Sit } from '../Room';
 import { connect } from '../live';
-import type { Power, Redo, Tried } from '../types';
+import type { Power, Redo, Tried, Wall } from '../types';
 import { Lines, Mark } from './Power';
 import { hm, now, setClock, useNow } from '../util';
 import { Eye, Level, again, asks, first, mmss, useAwake } from './parts';
@@ -22,6 +24,18 @@ interface Seen {
   ended: number;
   next: string | null;
   zone: string | null;
+  set: StudioSet;
+  look: LookDoc[] | null;
+  walls: Wall[];
+  /** Qui est assis où. */
+  seats: Sit[] | null;
+  free: number;
+}
+
+/** Le plateau, tel qu'il est à cet instant. */
+function Set3({ s, code, dark, ...p }: { s: Seen; code: string; dark?: boolean } & Pick<Parameters<typeof Room>[0], 'view' | 'state' | 'names' | 'c'>) {
+  const sits = [...(s.seats ?? []), ...Array.from({ length: s.seats?.length ? s.free : s.set.set.table.places.length }, (_, i) => ({ id: `#${i}`, empty: true }))];
+  return <Room set={s.set} sits={sits} looks={dark ? [] : s.look} walls={s.walls} free={false} url={(f) => `/e/api/${code}/decor/${f}`} {...p} />;
 }
 
 const Ring = ({ r, v }: { r: number; v: number }) => <svg className="rg" viewBox="0 0 400 400"><circle cx="200" cy="200" r={r} /><circle cx="200" cy="200" r={r} className="v" strokeDasharray={`${2 * Math.PI * r * Math.max(0, Math.min(1, v))} 9999`} transform="rotate(-90 200 200)" /></svg>;
@@ -39,7 +53,7 @@ function Count({ at }: { at: number }) {
   return <div className="plx cen"><Eye id="pgm" soft c="far" /><div className="cnt"><Ring r={190} v={left / 5000} /><b>{Math.max(1, Math.ceil(left / 1000))}</b></div><span>On commence</span></div>;
 }
 
-function Face({ s }: { s: Seen }) {
+function Face({ s, code }: { s: Seen; code: string }) {
   const t = useNow();
   if (s.count && !(s.roll && s.count.at <= now())) return <Count at={s.count.at} />;
   if (s.roll) {
@@ -67,11 +81,16 @@ function Face({ s }: { s: Seen }) {
     const mic = state === 'ok' ? 'ok' : ['wait', 'dark'].includes(state) ? '' : 'warn';
     return (
       <div className="plx pst"><div className="big1"><Eye id={cam} ok={image} big /><svg viewBox="0 0 1600 900"><path d="M533 0V900M1067 0V900M0 300H1600M0 600H1600" /></svg>{shot && <span>{shot}</span>}</div>
-        <aside><small>{role}</small><h1>{name}</h1><div className="ck1">{([['Cadre', image ? 'ok' : 'warn'], ['Lumière', image && !dim ? 'ok' : 'warn'], ['Micro', mic]] as const).map(([a, k]) => <div key={a} className={k === 'warn' ? 'ko' : ''}><Mark s={k} z={40} /><b>{a}</b></div>)}</div><p className={warn || dim ? 'warn' : state === 'ok' ? 'ok' : ''}>{say}</p></aside>
+        <aside><small>{role}</small><h1>{name}</h1><div className="ck1">{([['Cadre', image ? 'ok' : 'warn'], ['Lumière', image && !dim ? 'ok' : 'warn'], ['Micro', mic]] as const).map(([a, k]) => <div key={a} className={k === 'warn' ? 'ko' : ''}><Mark s={k} z={30} /><b>{a}</b></div>)}</div><p className={warn || dim ? 'warn' : state === 'ok' ? 'ok' : ''}>{say}</p></aside>
+        <Set3 s={s} code={code} c="mini3" view={{ size: 4.5, tilt: 34, cx: 0, cy: 0.02 }} state={{ focus: id, air: cam, lamps: false }} names={(x) => x === id && label(true, 'Ici')} />
         <Level id={id} good={state === 'ok'} /></div>
     );
   }
-  if (s.power.mode === 'starting' || s.power.mode === 'ending') return <div className="plx pon"><Eye id="pgm" soft c="far" /><h1>{s.power.mode === 'starting' ? 'Le studio s’allume' : 'Le studio se remet en état'}</h1><div className="pgr"><Lines l={s.power.rows} z={46} /></div></div>;
+  if (s.power.mode === 'starting' || s.power.mode === 'ending') {
+    const done = s.power.rows.filter((r) => r.state !== 'wait').length;
+    const on = s.power.mode === 'starting';
+    return <div className="plx cs3"><Set3 s={s} code={code} dark={!on && s.power.rows.some((r) => r.id === 'lights' && r.text === 'Éteintes')} c="full" view={{ size: 6.2, tilt: 30, cx: 0.42, cy: -0.05, turn: 41 + done * 0.8 }} state={{ beams: on && done > 0 }} /><div className="csl"><h1>{!on ? 'Le studio se remet en état' : done < s.power.rows.length ? 'Le studio s’allume' : 'Le studio est prêt'}</h1><Lines l={s.power.rows} z={30} /></div></div>;
+  }
   if (s.power.mode === 'off' && s.off) return <div className="plx" />;
   if (s.ended && t - s.ended < 60_000) return <div className="plx cen"><Eye id="pgm" soft c="far" /><div className="okc"><Check size={120} strokeWidth={1.5} /></div><h1>C’est tourné, merci</h1><span>Vous n’êtes plus enregistrés</span></div>;
   return <div className="plx cen idle"><Eye id="pgm" soft c="far" /><b>{hm(t)}</b><h1>{s.name ?? 'Studio'}</h1>{s.when?.start && s.when.start > t && <span>À {hm(s.when.start)}</span>}</div>;
@@ -109,5 +128,5 @@ export function Stage({ code }: { code: string }) {
     })();
     return () => ((on = false), removeEventListener('resize', fit));
   }, [code]);
-  return <div className="stg st-dark"><div style={{ transform: `translate(-50%, -50%) scale(${z})` }}>{s && <Face s={s} />}{why && <p className="lost">{why}</p>}</div></div>;
+  return <div className="stg st-dark"><div style={{ transform: `translate(-50%, -50%) scale(${z})` }}>{s && <Face s={s} code={code} />}{why && <p className="lost">{why}</p>}</div></div>;
 }

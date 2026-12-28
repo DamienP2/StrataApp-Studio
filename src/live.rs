@@ -221,7 +221,7 @@ pub async fn open(Room(app): Room, me: User, ws: WebSocketUpgrade) -> Response {
     ws.max_message_size(64 * 1024).on_upgrade(move |s| show(app, s, ears, true))
 }
 
-/// Pour l'écran de contrôle : le programme et la caméra de qui s'essaie, sans le son.
+/// Pour l'écran de contrôle : le programme, les écrans du plateau et la caméra de qui s'essaie, sans le son.
 pub fn screen(app: Arc<App>, ws: WebSocketUpgrade) -> Response {
     ws.max_message_size(4 * 1024).on_upgrade(move |s| show(app, s, false, false))
 }
@@ -278,7 +278,8 @@ async fn show(app: Arc<App>, socket: WebSocket, ears: bool, all: bool) {
                     w.listen = w.listen.filter(|_| ears);
                     if !all {
                         let cam = tried(&app);
-                        w.sources.retain(|k| [Some("pgm"), cam.as_deref()].contains(&Some(k.trim_end_matches('@'))));
+                        let own = |k: &str| k == "pgm" || k.starts_with("set-") || Some(k) == cam.as_deref();
+                        w.sources.retain(|k| own(k.trim_end_matches('@')));
                         let who = format!("~{}", app.guide.lock().unwrap().who);
                         w.levels.retain(|k| *k == who);
                     }

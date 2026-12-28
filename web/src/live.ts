@@ -58,21 +58,22 @@ async function paint(key: string, body: Uint8Array<ArrayBuffer>) {
   b.close();
 }
 
+/** Dessine une source sur cette toile ; rend de quoi arrêter. */
+export function watch(id: string, c: HTMLCanvasElement) {
+  if (!views.has(id)) views.set(id, new Set());
+  views.get(id)!.add(c);
+  ask();
+  return () => {
+    views.get(id)?.delete(c);
+    if (!views.get(id)?.size) views.delete(id);
+    ask();
+  };
+}
+
 /** L'image d'une source en direct : la toile où elle se dessine. */
 export function useView(id: string | undefined) {
   const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const c = ref.current;
-    if (!c || !id) return;
-    if (!views.has(id)) views.set(id, new Set());
-    views.get(id)!.add(c);
-    ask();
-    return () => {
-      views.get(id)?.delete(c);
-      if (!views.get(id)?.size) views.delete(id);
-      ask();
-    };
-  }, [id]);
+  useEffect(() => (ref.current && id ? watch(id, ref.current) : undefined), [id]);
   return ref;
 }
 

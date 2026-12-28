@@ -1,13 +1,15 @@
 // Le direct : l'antenne, le plan suivant, les caméras, et ce que décide la réalisation.
 import { useEffect, useState } from 'react';
 import { Segmented } from '@strata/ui';
-import { Circle, Headphones, MicOff, Phone, PhoneOff, Play, Sparkles, Square } from 'lucide-react';
+import { Circle, Headphones, Phone, PhoneOff, Play, Sparkles, Square } from 'lucide-react';
 import { api, report } from './api';
 import type { Props } from './App';
 import { Box, Face, Mood, Picture, Vu, color, first, frames, hasPicture, named, post, short2 } from './bits';
 import { Far, enter, waits } from './guide/Journey';
 import { listen, useSolo } from './live';
-import type { Jingle, Pace, Show, State } from './types';
+import { KIND, launch, playing, remains, right, useBeat } from './Media';
+import { Room, label as tag, overCams, sitsOf } from './Room';
+import type { Pace, Show, State } from './types';
 import { hms, now, useNow } from './util';
 
 const SPAN = 120_000;
@@ -32,16 +34,24 @@ function Lanes({ w, s }: { w: State; s: Show }) {
   );
 }
 
-/** Une touche de jingle : sa durée, ou ce qu'il en reste. */
-function Tile({ w, j, off }: { w: State; j: Jingle; off: boolean }) {
-  const run = w.insert.jingle?.id === j.id ? w.insert.jingle : null;
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (!run) return;
-    const t = setInterval(() => tick((n) => n + 1), 200);
-    return () => clearInterval(t);
-  }, [run?.at]);
-  return <button type="button" className={run ? 'on' : ''} disabled={off} title={run ? 'Arrêter' : j.mute ? 'Coupe les micros' : undefined} onClick={() => post('/api/jingle', { id: run ? '' : j.id })}><span>{j.name}</span><small>{run ? short2(run.at + run.ms - now()) : short2(j.ms)}{j.mute && <MicOff size={11} />}</small></button>;
+/** Les médias, sur des touches : vers l'antenne ou un écran du plateau. */
+function Medias({ w, s, can, airs }: { w: State; s: Show } & Pick<Props, 'can' | 'airs'>) {
+  const [to, setTo] = useState('air');
+  const dest = w.walls.some((x) => x.id === to) ? to : 'air';
+  const run = playing(w, dest);
+  useBeat(!!run);
+  const off = !airs || !can(right(dest));
+  return (
+    <section>
+      <header>Médias</header>
+      {w.walls.length > 0 && <div className="mto">{[{ id: 'air', name: 'Antenne' }, ...w.walls].map((x) => <button key={x.id} type="button" className={dest === x.id ? 'on' : ''} aria-pressed={dest === x.id} title={x.name} onClick={() => setTo(x.id)}>{x.name}</button>)}</div>}
+      <div className="jgs">{s.jingles.filter((j) => dest === 'air' || j.video).map((j) => {
+        const on = run?.id === j.id;
+        const I = KIND[j.kind].icon;
+        return <button key={j.id} type="button" className={on ? 'on' : ''} disabled={off} title={on ? 'Arrêter' : `${KIND[j.kind].name} : ${KIND[j.kind].does.toLowerCase()}`} onClick={() => void launch(dest, on ? '' : j.id, j.kind === 'back').catch(report)}><span>{j.name}</span><small>{on ? remains(run!) : j.still ? 'Image' : short2(j.ms)}<I size={11} /></small></button>;
+      })}</div>
+    </section>
+  );
 }
 
 export function Direct({ w, can, airs, run, go }: Props) {
@@ -105,7 +115,12 @@ export function Direct({ w, can, airs, run, go }: Props) {
           ))}
           {pc && <button type="button" disabled={!airs || !can('studio.computer') || (!doc && !pc.ok)} title={doc ? 'Retirer l’ordinateur' : 'Montrer l’ordinateur'} onClick={() => post('/api/computer', { how: doc ? '' : s.computer || 'full' })}><div><Picture id={pc.input} ok={pc.ok} />{doc ? <span className="pil air"><i />Antenne</span> : next === pc.input && <span className="pil nxt">Préparation</span>}</div><span><b>Ordinateur</b><em>{(doc || s.computer) === 'side' ? 'À côté' : 'En grand'}</em></span></button>}
         </div>
-        <Box c="grow tl" t="Réalisation" r={<small>2 dernières minutes</small>}><Lanes w={w} s={s} /></Box>
+        <div className="rg3">
+          <Room set={w.set} sits={sitsOf(s, w.set)} looks={w.lights?.on ? w.looks[w.lights.on] : null} walls={w.walls} fps={20} view={{ size: 5.2, tilt: 33, cx: 0, cy: 0.02 }} state={{ talks: air.voices ?? [], air: air.cam, lamps: false }}
+            names={(id) => { const p = s.people.find((x) => x.id === id); return p && tag(false, first(p)); }}
+            tags={overCams(w.set, (id) => { const i = cams.indexOf(id); return i >= 0 && <button type="button" className={`s3d-tag num${id === air.cam ? ' air' : ''}`} disabled={!hand || !hasPicture(w, id)} title={named(w, id)} onClick={() => cut(id)}><b>{i + 1}</b></button>; })} />
+          <Box c="grow tl" t="Réalisation" r={<small>2 dernières minutes</small>}><Lanes w={w} s={s} /></Box>
+        </div>
       </main>
       <aside className="side st4">
         {lead ? (
@@ -125,7 +140,7 @@ export function Direct({ w, can, airs, run, go }: Props) {
             </button>
           ))}</div>
         </section>
-        {s.jingles.length > 0 && <section><header>Jingles</header><div className="jgs">{s.jingles.map((j) => <Tile key={j.id} w={w} j={j} off={!airs || !can('studio.jingle')} />)}</div></section>}
+        {s.jingles.length > 0 && <Medias w={w} s={s} can={can} airs={airs} />}
         {w.guests.list.length > 0 && <section><header>À distance</header><div className="calls">{w.guests.list.map((g) => <div key={g.id}><span className="th"><Far w={w} g={g} /></span><span><b>{g.name}</b><small className={g.person ? 'airt' : ''}>{waits(g)}</small></span>{airs && can('studio.guests') && (g.person ? <button type="button" className="ib" title="Faire sortir" aria-label={`Faire sortir ${g.name}`} onClick={() => enter(g, false)}><PhoneOff size={16} /></button> : <button type="button" className="ib go" title="Faire entrer" aria-label={`Faire entrer ${g.name}`} disabled={!w.guests.linked} onClick={() => enter(g, true)}><Phone size={16} /></button>)}</div>)}</div></section>}
         {w.lights && w.lights.scenes.length > 0 && <section><header>Lumières</header><div className="mds">{w.lights.scenes.map((x, i) => <button key={x.id} type="button" className={w.lights!.on === x.id ? 'on' : ''} disabled={!airs || !can('studio.lights')} onClick={() => post('/api/lights', { id: x.id })}><Mood i={i} />{x.name}</button>)}</div>{w.lights.error && <p className="hint warn">{w.lights.error}</p>}</section>}
         <section className="grow"><header>Décisions</header><div className="log">{air.log.slice(0, 40).map((l) => <div key={l.at}><time>{hms(l.at)}</time><b title={named(w, l.cam)}>{named(w, l.cam)}</b><span>{l.why}</span></div>)}</div></section>

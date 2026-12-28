@@ -92,7 +92,7 @@ pub fn frame(v: &Video) -> usize {
     strata_mxl::v210_stride(v.width) * v.height as usize
 }
 
-fn black(v: &Video) -> Vec<u8> {
+pub fn black(v: &Video) -> Vec<u8> {
     let row = [128u8, 16, 128, 16].repeat(v.width as usize / 2);
     let mut one = vec![0u8; strata_mxl::v210_stride(v.width)];
     strata_mxl::uyvy_to_v210(&row, &mut one, v.width as usize);
@@ -399,7 +399,7 @@ pub fn run(app: &Arc<App>) {
         let (from, to) = (sample(at), sample(at + 1 + v.interlaced as u64));
         let mut pcm = sound(app, &mxl, &c, s, &mut ears, &mut mix, from, (to - from) as usize);
         // Les micros se coupent et reviennent en 40 ms, sans claquement.
-        let goal = if app.insert.mute() { 0.0f32 } else { 1.0 };
+        let goal = if insert::mutes(app) { 0.0f32 } else { 1.0 };
         for f in pcm.as_chunks_mut::<2>().0 {
             gain += (goal - gain).clamp(-1.0 / 1920.0, 1.0 / 1920.0);
             f.iter_mut().for_each(|v| *v *= gain);
@@ -415,6 +415,7 @@ pub fn run(app: &Arc<App>) {
             }
         }
         app.insert.sound(&mut pcm);
+        app.walls.sound(&mut pcm);
         if hold.is_some() {
             pcm.fill(0.0);
         }

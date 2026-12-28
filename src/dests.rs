@@ -11,14 +11,20 @@ use std::{
 
 use serde_json::{json, Value};
 
-use crate::{hub, model::Show, App, Nudge};
+use crate::{hub, model::Show, walls, App, Nudge};
 
-/// Ses canaux. `screen` : l'écran de contrôle, quand il est branché sur une sortie du serveur.
-pub const CHANNELS: [(&str, &str); 3] = [("pgm", "PGM"), ("clean", "CLEAN"), ("screen", "Écran de contrôle")];
+/// Ses canaux et leurs noms. `screen` : l'écran de contrôle, quand il est branché sur une sortie du serveur ;
+/// `set-<id>` : un écran du plateau.
+pub fn channels(s: &hub::Studio) -> Vec<(String, String)> {
+    let l = [("pgm", "PGM"), ("clean", "CLEAN"), ("screen", "Écran de contrôle")];
+    let mut l: Vec<_> = l.map(|(a, b)| (a.to_string(), b.to_string())).to_vec();
+    l.extend(s.set.screens.iter().map(|x| (walls::channel(&x.id), format!("Écran · {}", x.name))));
+    l
+}
 
 /// Le canal de ce studio que prend cette sortie.
-fn channel(studio: &str, d: &Value) -> Option<&'static str> {
-    CHANNELS.iter().map(|c| c.0).find(|c| d["channel"] == hub::channel(studio, c))
+fn channel(s: &hub::Studio, d: &Value) -> Option<String> {
+    channels(s).into_iter().map(|c| c.0).find(|c| d["channel"] == hub::channel(&s.id, c))
 }
 
 #[derive(Default)]
@@ -48,7 +54,8 @@ pub fn cast(d: &Value) -> bool {
 pub fn casts(app: &App, s: &Show) -> Vec<(String, String)> {
     let l = app.dests.listed.lock().unwrap();
     // Le Core l'allume quand Studio la lance et l'éteint quand il la rend : éteinte, elle est prête.
-    let ours = |d: &&Value| cast(d) && channel(&app.id, d).is_some();
+    let st = app.studio();
+    let ours = |d: &&Value| cast(d) && channel(&st, d).is_some();
     let all: Vec<(String, String)> = l
         .iter()
         .filter(ours)
@@ -63,12 +70,12 @@ pub fn casts(app: &App, s: &Show) -> Vec<(String, String)> {
 }
 
 /// Les sorties voulues : leur id dans le Core, le flux à leur donner.
-fn wanted(studio: &str, listed: &[Value], send: Option<&[String]>) -> BTreeMap<String, String> {
+fn wanted(studio: &hub::Studio, listed: &[Value], send: Option<&[String]>) -> BTreeMap<String, String> {
     let of = |d: &Value| {
         let id = d["id"].as_str()?;
         let c = channel(studio, d)?;
         let on = !cast(d) || send.is_some_and(|l| l.iter().any(|x| x == id));
-        on.then(|| (id.to_string(), hub::flow(studio, c)))
+        on.then(|| (id.to_string(), hub::flow(&studio.id, &c)))
     };
     listed.iter().filter_map(of).collect()
 }
@@ -76,8 +83,9 @@ fn wanted(studio: &str, listed: &[Value], send: Option<&[String]>) -> BTreeMap<S
 /// Ce que la page montre de chacune.
 pub fn view(app: &App) -> Vec<Value> {
     let l = app.dests.listed.lock().unwrap();
+    let st = app.studio();
     l.iter()
-        .filter_map(|d| Some((channel(&app.id, d)?, d)))
+        .filter_map(|d| Some((channel(&st, d)?, d)))
         .map(|(c, d)| {
             json!({ "id": d["id"], "name": d["name"], "channel": c, "kind": d["kind"], "cast": cast(d),
                 "enabled": d["enabled"], "on": d["source"].as_str().is_some_and(|s| !s.is_empty()), "status": d["status"] })
@@ -100,8 +108,9 @@ fn review(app: &App) {
         }
         _ => None,
     };
-    let want = wanted(&app.id, &listed, send.as_deref());
-    let ours = CHANNELS.map(|c| app.flow(c.0));
+    let st = app.studio();
+    let want = wanted(&st, &listed, send.as_deref());
+    let ours: Vec<String> = channels(&st).iter().map(|c| app.flow(&c.0)).collect();
     for d in &listed {
         let (Some(id), src) = (d["id"].as_str(), d["source"].as_str().unwrap_or("")) else { continue };
         let mut started = app.dests.started.lock().unwrap();
@@ -151,11 +160,19 @@ mod tests {
             json!({ "id": "z", "channel": "gone", "kind": "sdi" }),
         ];
         let sdi = ("sdi:1".to_string(), "studio/pgm".to_string());
-        assert_eq!(wanted(hub::HOME, &l, None), [sdi.clone()].into());
-        assert_eq!(wanted(hub::HOME, &l, Some(&[])), [sdi.clone()].into());
-        assert_eq!(wanted(hub::HOME, &l, Some(&["yt".into()])), [sdi, ("yt".into(), "studio/clean".into())].into());
+        let home = hub::Studio::home();
+        assert_eq!(wanted(&home, &l, None), [sdi.clone()].into());
+        assert_eq!(wanted(&home, &l, Some(&[])), [sdi.clone()].into());
+        assert_eq!(wanted(&home, &l, Some(&["yt".into()])), [sdi, ("yt".into(), "studio/clean".into())].into());
         // Un autre studio ne prend que les siennes.
-        let l = [l[0].clone(), json!({ "id": "ndi:1", "channel": "s-1.screen", "kind": "ndi" })];
-        assert_eq!(wanted("s-1", &l, None), [("ndi:1".to_string(), "studio/s-1.screen".to_string())].into());
+        let mut s = hub::Studio { id: "s-1".into(), ..home };
+        s.set.screens.push(crate::rig::Screen { id: "e1".into(), ..Default::default() });
+        let l = [
+            l[0].clone(),
+            json!({ "id": "ndi:1", "channel": "s-1.screen", "kind": "ndi" }),
+            json!({ "id": "ndi:2", "channel": "s-1.set-e1", "kind": "ndi" }),
+        ];
+        let of = |a: &str, b: &str| (a.to_string(), format!("studio/s-1.{b}"));
+        assert_eq!(wanted(&s, &l, None), [of("ndi:1", "screen"), of("ndi:2", "set-e1")].into());
     }
 }

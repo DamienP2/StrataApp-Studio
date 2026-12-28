@@ -1,5 +1,5 @@
 // Ce que partagent la tablette et l'écran de contrôle : les visages, les images, la voix, le temps.
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { initials } from '../bits';
 import { heard, meter, useView } from '../live';
@@ -88,6 +88,18 @@ export const of = (n: string) => (/^[aeiouyhàâéèêëîïôöùûü]/i.test(n
 
 /** Ce qu'on reprend : la question mot pour mot si Studio l'a comprise. */
 export const again = (r: Redo): [string, string] => [r.question ? 'On reprend à la question' : 'On reprend la réponse', r.text || (r.question ? 'Reprenez à la dernière question' : 'Reprenez la dernière réponse')];
+
+/** Une page assez large pour un panneau à côté du plateau. */
+export function useWide() {
+  const m = matchMedia('(min-width: 821px)');
+  const [on, set] = useState(m.matches);
+  useEffect(() => {
+    const f = () => set(m.matches);
+    m.addEventListener('change', f);
+    return () => m.removeEventListener('change', f);
+  }, []);
+  return on;
+}
 
 /** L'écran ne s'éteint pas. */
 export function useAwake() {

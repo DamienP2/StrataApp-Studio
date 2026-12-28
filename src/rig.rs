@@ -46,6 +46,10 @@ doc! {
         /// Le compte de sa page.
         user: String,
         password: String,
+        /// Sa place sur le plateau (mètres ; hauteur 0 : celle d'usage).
+        x: f64,
+        z: f64,
+        h: f64,
     }
     Control {
         id: String,
@@ -93,6 +97,50 @@ doc! {
         channels: Vec<String>,
         /// Les kelvins de son canal `cct`, à 0 et à 255.
         white: [u16; 2],
+        /// Sa forme, sa place sur le plateau, ce qu'il éclaire.
+        shape: String,
+        x: f64,
+        y: f64,
+        z: f64,
+        aim: String,
+    }
+    Decor {
+        /// `GET /api/studios/decor/{file}` ; vide : le décor d'usage.
+        file: String,
+        name: String,
+        size: u64,
+        x: f64,
+        z: f64,
+        turn: i16,
+    }
+    Table {
+        shape: String,
+        size: f64,
+        depth: f64,
+        /// L'angle de chaque place.
+        places: Vec<i16>,
+        host: u8,
+    }
+    /// Un écran du plateau : le canal `set-<id>` ([`crate::walls`]).
+    Screen {
+        id: String,
+        name: String,
+        /// Debout (9:16).
+        tall: bool,
+        width: f64,
+        x: f64,
+        y: f64,
+        z: f64,
+        turn: i16,
+        stand: bool,
+        /// Au repos : le fond de l'émission (vide), ou `black`.
+        back: String,
+    }
+    /// Le plateau, à l'échelle : les pages en font le modèle en trois dimensions.
+    Set {
+        decor: Decor,
+        table: Table,
+        screens: Vec<Screen>,
     }
     /// Un projecteur dans une ambiance (0 à 100, en kelvins ou d'une couleur).
     Look {
@@ -157,6 +205,7 @@ doc! {
         recorders: Vec<Recorder>,
         lights: Lights,
         power: Power,
+        set: Set,
     }
 }
 

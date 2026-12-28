@@ -1,7 +1,7 @@
 //! Ce qui est réglé : les sources reliées, les émissions (qui est à table, sa caméra, son micro, ce qu'on enregistre et
 //! ce qu'on diffuse), les formats. Un seul fichier, `studio.json`.
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 /// Une source du Core reliée dans le Routage.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -96,7 +96,11 @@ pub struct Dress {
     pub item: String,
 }
 
-/// Un jingle, un générique : son fichier est dans `jingles/` ([`crate::insert`]).
+/// Ce qu'est un média, et ce que devient le son avec lui : un jingle et un sujet (`in`) coupent les micros ; des images
+/// (`off`) les laissent ouverts, leur son baissé ; un fond et une image se taisent.
+pub const KINDS: [&str; 5] = ["jingle", "in", "off", "back", "image"];
+
+/// Un média : son fichier est dans `jingles/` ([`crate::insert`]).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Jingle {
@@ -104,10 +108,44 @@ pub struct Jingle {
     pub name: String,
     pub file: String,
     pub ms: i64,
-    /// Il a une image.
+    /// Il a une image ; elle ne bouge pas.
     pub video: bool,
+    pub still: bool,
+    /// Un de [`KINDS`].
+    pub kind: String,
+    /// Avant les genres : les micros se coupaient.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mute: Option<bool>,
+}
+
+impl Jingle {
     /// Les micros se coupent pendant.
-    pub mute: bool,
+    pub fn mutes(&self) -> bool {
+        self.kind == "jingle" || self.kind == "in"
+    }
+
+    /// Ce qu'on entend de son son.
+    pub fn gain(&self) -> f32 {
+        match self.kind.as_str() {
+            "back" | "image" => 0.0,
+            // -12 dB : sous les voix.
+            "off" => 0.25,
+            _ => 1.0,
+        }
+    }
+
+    /// Un genre qui lui va : une image reste une image, un son n'est ni une image ni un fond.
+    pub fn settle(&mut self) {
+        let old = self.mute.take();
+        if !KINDS.contains(&self.kind.as_str()) {
+            self.kind = if old == Some(false) { "off" } else { "jingle" }.into();
+        }
+        if self.still {
+            self.kind = "image".into();
+        } else if self.kind == "image" || (!self.video && self.kind == "back") {
+            self.kind = "jingle".into();
+        }
+    }
 }
 
 /// Ce qui s'enregistre.
@@ -136,6 +174,8 @@ pub struct Show {
     /// L'ordinateur : `full` (en grand) ou `side` (à côté de la personne).
     pub computer: String,
     pub jingles: Vec<Jingle>,
+    /// Ce que montre chaque écran du plateau au repos : un de ses médias, ou `black` (sans rien : son premier fond).
+    pub screens: BTreeMap<String, String>,
     /// Son ambiance lumière (une de celles du studio).
     pub lights: String,
     pub record: Vec<String>,
@@ -163,6 +203,7 @@ impl Default for Show {
             rare: vec![],
             computer: "full".into(),
             jingles: vec![],
+            screens: BTreeMap::new(),
             lights: String::new(),
             record: ["pgm", "cams", "mics"].map(String::from).to_vec(),
             send: vec![],
@@ -268,12 +309,14 @@ fn path(dir: &Path) -> std::path::PathBuf {
 pub fn load(dir: &Path) -> Config {
     let p = path(dir);
     let Ok(t) = std::fs::read(&p) else { return Config::default() };
-    serde_json::from_slice(&t).unwrap_or_else(|e| {
+    let mut c: Config = serde_json::from_slice(&t).unwrap_or_else(|e| {
         // Gardé à côté : rien n'est écrasé.
         tracing::error!("ERROR {}: {e}", p.display());
         let _ = std::fs::rename(&p, dir.join("studio.json.bad"));
         Config::default()
-    })
+    });
+    c.shows.iter_mut().flat_map(|s| &mut s.jingles).for_each(Jingle::settle);
+    c
 }
 
 /// Écrit à côté puis renommé : jamais un fichier à moitié.

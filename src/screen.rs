@@ -11,10 +11,13 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-use crate::{blocking, day, dests, guide, hub::Hub, live, model::Show, now_ms, power, ApiResult, App};
+use crate::{blocking, day, dests, guide, hub::Hub, live, model::Show, now_ms, power, walls, ApiResult, App};
 
 pub fn routes() -> Router<Arc<Hub>> {
-    Router::new().route("/e/api/{code}/state", get(state)).route("/e/api/{code}/live", get(open))
+    Router::new()
+        .route("/e/api/{code}/state", get(state))
+        .route("/e/api/{code}/live", get(open))
+        .route("/e/api/{code}/decor/{file}", get(decor))
 }
 
 /// Un code au hasard : seize signes.
@@ -110,7 +113,28 @@ pub fn view(app: &App) -> Value {
         "count": g["count"], "redo": g["redo"], "hold": g["hold"], "ended": g["ended"],
         "next": s.and_then(|s| next(app, s)),
         "zone": app.zone.read().unwrap().iana_name(),
+        "set": set(app),
+        "look": look(app),
+        "walls": walls::view(app),
+        // Qui est assis où, sans leurs noms.
+        "seats": s.map(|s| s.people.iter().map(|p| json!({ "id": p.id, "host": p.host, "remote": p.remote, "cam": p.cam })).collect::<Vec<_>>()),
+        "free": s.map_or(0, |s| s.free.len()),
     })
+}
+
+/// Son plateau, à l'échelle, pour le modèle en trois dimensions.
+pub fn set(app: &App) -> Value {
+    let s = app.studio();
+    let cams = s.cameras.iter().map(|c| json!({ "id": c.id, "x": c.x, "z": c.z, "h": c.h }));
+    let lamp = |f: &crate::rig::Fixture| json!({ "id": f.id, "model": f.model, "channels": f.channels, "shape": f.shape, "x": f.x, "y": f.y, "z": f.z, "aim": f.aim });
+    json!({ "set": s.set, "cameras": cams.collect::<Vec<_>>(),
+        "lights": { "kind": s.lights.kind, "fixtures": s.lights.fixtures.iter().map(lamp).collect::<Vec<_>>() } })
+}
+
+/// Ce que donne chaque projecteur dans l'ambiance en cours.
+fn look(app: &App) -> Value {
+    let on = app.scene.lock().unwrap().clone();
+    json!(app.studio().lights.scenes.iter().find(|s| s.id == on).map(|s| s.looks.clone()))
 }
 
 /// La régie diffuse aussi : une sortie réseau choisie, c'est en direct.
@@ -125,6 +149,10 @@ async fn state(State(h): State<Arc<Hub>>, Path(c): Path<String>) -> ApiResult<Js
     s.watched.store(now_ms(), Ordering::Relaxed);
     let v = blocking(move || view(&s)).await?;
     Ok(Json(json!({ "now": now_ms(), "state": v })))
+}
+
+async fn decor(State(h): State<Arc<Hub>>, Path((c, f)): Path<(String, String)>) -> ApiResult<Response> {
+    crate::media::set(known(&h, &c)?, f).await
 }
 
 /// Ses images : le programme, et la caméra de la personne qui s'essaie.

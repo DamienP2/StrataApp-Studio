@@ -422,7 +422,7 @@ enum Do {
     Power(&'static str),
     /// L'ordinateur : `full`, `side` ; vide : retiré.
     Computer(&'static str),
-    /// Un jingle (vide : l'arrêter) ; la liste des jingles.
+    /// Un média (vide : l'arrêter) ; la liste des médias.
     Jingle(String),
     Jingles(bool),
     /// L'automatique reprend la main.
@@ -538,7 +538,10 @@ fn now(app: &App) -> Now {
     let i = app.insert.view();
     n.playing = i["jingle"].is_object().then(|| {
         let j = &i["jingle"];
-        let left = j["at"].as_i64().unwrap_or(0) + j["ms"].as_i64().unwrap_or(0) - now_ms();
+        let at = j["at"].as_i64().unwrap_or(0);
+        // Ni une image ni une boucle n'a de fin : depuis quand elle passe.
+        let endless = j["still"] == true || j["repeat"] == true;
+        let left = if endless { now_ms() - at } else { at + j["ms"].as_i64().unwrap_or(0) - now_ms() };
         (j["name"].as_str().unwrap_or("").into(), (left / 1000).max(0))
     });
     let rows = power["rows"].as_array().cloned().unwrap_or_default();
@@ -553,7 +556,7 @@ fn now(app: &App) -> Now {
     };
     n.soon = power["offAt"].is_i64();
     let Some(s) = s else { return n };
-    n.jingles = s.jingles.iter().map(|j| (j.id.clone(), j.name.clone())).collect();
+    n.jingles = s.jingles.iter().filter(|j| j.kind != "back").map(|j| (j.id.clone(), j.name.clone())).collect();
     n.computer = insert::computer(app)
         .filter(|id| app.air.lock().unwrap().signal.contains(id))
         .map(|_| (app.insert.doc().said(), insert::Doc::of(&s.computer).said()));
@@ -660,7 +663,7 @@ fn layout(n: usize, w: &Now, live: bool, shows: bool, page: usize) -> Vec<Option
             let k = key(Do::Jingle(String::new()), Face1::Big(time(*left), name.clone()));
             mid.push(Key { edge: Some(RED), ..k });
         } else if !w.jingles.is_empty() {
-            mid.push(sign(Do::Jingles(true), Icon::Music, "Jingles"));
+            mid.push(sign(Do::Jingles(true), Icon::Music, "Médias"));
         }
         let mut end = vec![if w.led {
             // La réalisation a la main : la reprendre se demande.
@@ -913,7 +916,7 @@ fn go(app: &Arc<App>, d: Do, live: bool) -> Result<(), String> {
         Do::Over => takes::over(app),
         Do::Power(what) => power::act(app, what),
         Do::Computer(how) => insert::show(app, insert::Doc::of(how)),
-        Do::Jingle(id) => insert::play(app, &id),
+        Do::Jingle(id) => insert::play(app, &id, false),
         Do::Resume => engine::auto(app).map_err(|e| e.1),
         Do::Nothing | Do::Shows(_) | Do::Jingles(_) | Do::Live(_) | Do::More => Ok(()),
     }
@@ -1066,7 +1069,7 @@ mod tests {
         // L'ordinateur et les jingles suivent les caméras ; la réalisation rend la main d'un appui.
         let mut x = Now { computer: Some(("", "side")), jingles: some(2, "J"), led: true, ..w.clone() };
         let l = layout(15, &x, false, false, 0);
-        assert_eq!(said(&l[6..12]), ["Ordinateur", "Jingles", "-", "-", "-", "Reprendre"]);
+        assert_eq!(said(&l[6..12]), ["Ordinateur", "Médias", "-", "-", "-", "Reprendre"]);
         assert_eq!(l[6].as_ref().unwrap().does, Do::Computer("side"));
         assert_eq!(said(&layout(6, &x, false, true, 0)), ["Retour", "J1", "J2", "-", "-", "-"]);
         x.playing = Some(("J1".into(), 7));

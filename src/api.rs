@@ -7,7 +7,6 @@ use axum::{
     routing::{delete, get, patch, post},
     Json, Router,
 };
-use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::{
@@ -28,7 +27,7 @@ use crate::{
     model::{clean, Config, Jingle, Person, Show, RECORDS},
     new_id, now_ms, power, rec, rig, screen, takes,
     user::{self, User},
-    ApiResult, App,
+    walls, ApiResult, App,
 };
 
 pub fn routes() -> Router<Arc<Hub>> {
@@ -53,7 +52,6 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/guide/hold", post(hold))
         .route("/api/shows/{id}/invites", post(invite))
         .route("/api/shows/{id}/invites/{person}", get(link).delete(uninvite))
-        .route("/api/shows/{id}/jingles", post(add_jingle).layer(axum::extract::DefaultBodyLimit::disable()))
         .route("/api/power", post(power))
         .route("/api/auto", post(auto))
         .route("/api/computer", post(computer))
@@ -69,14 +67,12 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/takes/{id}/finish", post(finish))
         .route("/api/takes/{id}/send", post(send))
         .route("/api/takes/{id}/{item}/{what}", get(file))
+        .merge(crate::media::routes())
         // L'image d'attente est une photo.
         .layer(axum::extract::DefaultBodyLimit::max(24 << 20))
 }
 
-/// Le plus gros jingle.
-const JINGLE_MAX: usize = 4 << 30;
-
-fn gone() -> (StatusCode, String) {
+pub fn gone() -> (StatusCode, String) {
     (StatusCode::NOT_FOUND, "this is no longer here".into())
 }
 
@@ -148,6 +144,9 @@ fn view(app: &App) -> Value {
         "mixer": desk,
         "lead": app.lead_view(),
         "insert": app.insert.view(),
+        "walls": walls::view(app),
+        "set": screen::set(app),
+        "looks": st.lights.scenes.iter().map(|s| (s.id.clone(), json!(s.looks))).collect::<Map<_, _>>(),
         "computer": pc.as_ref().map(|id| json!({ "input": id, "ok": app.air.lock().unwrap().signal.contains(id), "linked": c.input(id).is_some_and(|i| !i.source.is_empty()) })),
         "lights": (!st.lights.kind.is_empty()).then(|| json!({ "on": *app.scene.lock().unwrap(), "error": *app.dark.lock().unwrap(),
             "scenes": st.lights.scenes.iter().map(|s| json!({ "id": s.id, "name": s.name })).collect::<Vec<_>>() })),
@@ -304,7 +303,7 @@ fn right(k: &str) -> Option<&'static str> {
         "name" => user::SHOWS,
         "people" | "free" | "minutes" | "off" | "rare" | "sound" => user::PEOPLE,
         "computer" => user::COMPUTER,
-        "jingles" => user::JINGLES,
+        "jingles" | "screens" => user::JINGLES,
         "lights" => user::LIGHTS,
         "pace" | "manual" => user::PACE,
         "record" => user::RECORD,
@@ -333,7 +332,8 @@ fn fix(s: &mut Show) -> Result<(), String> {
         || s.send.len() > 50
         || s.off.len() > 64
         || s.rare.len() > 64
-        || s.jingles.len() > 40
+        || s.jingles.len() > crate::media::MANY
+        || s.screens.len() > 40
     {
         return Err("this is too many".into());
     }
@@ -356,7 +356,10 @@ fn fix(s: &mut Show) -> Result<(), String> {
     if insert::Doc::of(&s.computer) == insert::Doc::Off {
         s.computer = "full".into();
     }
-    s.jingles.iter_mut().for_each(|j| j.name = clean(&j.name, 60));
+    for j in &mut s.jingles {
+        j.name = clean(&j.name, 60);
+        j.settle();
+    }
     // Jamais l'emporte sur parfois.
     let off = std::mem::take(&mut s.rare);
     s.rare = off.into_iter().filter(|c| !s.off.contains(c)).collect();
@@ -390,11 +393,11 @@ async fn edit(
             v[k] = n;
         }
         let mut new: Show = serde_json::from_value(v).map_err(|_| "this setting is not valid".to_string())?;
-        // Un jingle se garde, se renomme, se range ; son fichier ne vient que d'un envoi.
+        // Un média se garde, se renomme, se range ; son fichier ne vient que d'un envoi.
         new.jingles.retain_mut(|j| {
             let was = x.jingles.iter().find(|w| w.id == j.id);
             was.is_some_and(|w| {
-                *j = Jingle { name: std::mem::take(&mut j.name), mute: j.mute, ..w.clone() };
+                *j = Jingle { name: std::mem::take(&mut j.name), kind: std::mem::take(&mut j.kind), ..w.clone() };
                 true
             })
         });
@@ -413,64 +416,6 @@ async fn edit(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Deserialize)]
-struct Sent {
-    name: String,
-}
-
-/// Un jingle : le fichier, au fil de l'eau.
-async fn add_jingle(
-    Room(s): Room,
-    me: User,
-    Path(id): Path<String>,
-    Query(q): Query<Sent>,
-    b: Body,
-) -> ApiResult<StatusCode> {
-    me.need(user::JINGLES)?;
-    if !s.config().shows.iter().any(|x| x.id == id && x.jingles.len() < 40) {
-        return Err(gone());
-    }
-    let (stem, ext) = q.name.rsplit_once('.').unwrap_or((&q.name, ""));
-    let ext: String = ext.chars().filter(char::is_ascii_alphanumeric).take(5).collect::<String>().to_lowercase();
-    let mut j = Jingle { id: new_id(), name: clean(stem, 60), mute: true, ..Jingle::default() };
-    j.file = format!("{}.{}", j.id, if ext.is_empty() { "bin" } else { &ext });
-    let file = insert::folder(&s.data_dir).join(&j.file);
-    let r = receive(&file, b).await;
-    let f = file.clone();
-    let got = match r {
-        Ok(()) => blocking(move || insert::read(&f)).await?.map_err(|e| bad(&e)),
-        Err(e) => Err(bad(&e)),
-    };
-    let kept = got.and_then(|(ms, video)| {
-        (j.ms, j.video) = (ms, video);
-        s.change(|c| {
-            c.shows.iter_mut().find(|x| x.id == id).ok_or("this is no longer here")?.jingles.push(j);
-            Ok(())
-        })
-    });
-    if kept.is_err() {
-        let _ = std::fs::remove_file(&file);
-    }
-    kept.map(|_| StatusCode::NO_CONTENT)
-}
-
-async fn receive(to: &std::path::Path, b: Body) -> Result<(), String> {
-    use std::io::Write;
-    std::fs::create_dir_all(to.parent().unwrap_or(to)).map_err(|e| e.to_string())?;
-    let mut f = std::fs::File::create(to).map_err(|e| e.to_string())?;
-    let (mut b, mut n) = (b.into_data_stream(), 0);
-    while let Some(c) = b.next().await {
-        let c = c.map_err(|_| "the file did not arrive whole".to_string())?;
-        n += c.len();
-        if n > JINGLE_MAX {
-            return Err("this file is too big".into());
-        }
-        f.write_all(&c).map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-/// Allume ou éteint le studio ; réessaie, ou continue sans ce qui manque.
 #[derive(Deserialize)]
 struct Do {
     /// `on`, `again`, `skip`, `off`, `stay`.
@@ -510,9 +455,17 @@ struct Pick {
     id: String,
 }
 
-async fn jingle(Room(s): Room, me: User, Json(b): Json<Pick>) -> ApiResult<StatusCode> {
+#[derive(Deserialize)]
+struct Launch {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    repeat: bool,
+}
+
+async fn jingle(Room(s): Room, me: User, Json(b): Json<Launch>) -> ApiResult<StatusCode> {
     me.need_air(&s, user::JINGLE)?;
-    blocking(move || insert::play(&s, &b.id)).await?.map_err(clash)?;
+    blocking(move || insert::play(&s, &b.id, b.repeat)).await?.map_err(clash)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -629,7 +582,7 @@ struct Go {
     force: bool,
 }
 
-fn clash(e: String) -> (StatusCode, String) {
+pub fn clash(e: String) -> (StatusCode, String) {
     (StatusCode::CONFLICT, e)
 }
 
@@ -892,7 +845,7 @@ async fn send(Room(s): Room, me: User, Path(id): Path<String>, Json(b): Json<To>
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn serve(p: PathBuf, r: Request) -> Response {
+pub async fn serve(p: PathBuf, r: Request) -> Response {
     let mut a = ServeFile::new(p).oneshot(r).await.map_or_else(|e| match e {}, |a| a.map(Body::new));
     a.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
     a.headers_mut().insert("x-content-type-options", HeaderValue::from_static("nosniff"));

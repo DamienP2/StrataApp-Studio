@@ -32,6 +32,8 @@ libloading = "0.9"
 tower-http = { version = "0.6", features = ["fs"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 md5 = "0.8.1"
+# Le MAM : la liste du MOS du Core.
+roxmltree = "0.20"
 
 [profile.release]
 lto = "thin"

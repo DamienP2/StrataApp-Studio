@@ -168,10 +168,13 @@ async fn outputs(State(h): State<Arc<Hub>>) -> Json<Value> {
     let mut l = vec![];
     for a in h.apps() {
         let on = a.out.video.lock().unwrap().is_some();
-        l.extend(dests::CHANNELS.map(|(c, name)| {
-            let on = on && (c != "screen" || a.out.screen.load(Ordering::Relaxed));
-            json!({ "id": a.channel(c), "name": name, "many": true, "outputs": [], "block": a.id,
-                "flow": on.then(|| a.flow(c)), "active": on })
+        l.extend(dests::channels(&a.studio()).into_iter().map(|(c, name)| {
+            let on = match c.strip_prefix("set-") {
+                Some(id) => a.walls.writes(id),
+                None => on && (c != "screen" || a.out.screen.load(Ordering::Relaxed)),
+            };
+            json!({ "id": a.channel(&c), "name": name, "many": true, "outputs": [], "block": a.id,
+                "flow": on.then(|| a.flow(&c)), "active": on })
         }));
     }
     Json(json!({ "channels": l }))

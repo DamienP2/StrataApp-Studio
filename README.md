@@ -14,9 +14,15 @@ La réalisation automatique d'une émission de plateau : Studio écoute les micr
   invités prévus viennent de Newsroom, s'il est là.
 - **L'écran de contrôle** : pendant les essais, la personne et la consigne ; pendant le tournage, le programme plein écran,
   le temps écoulé et le temps restant. Une adresse publique (`/e/<code>`) ou une sortie du serveur (SDI, NDI, 2110).
-- **Pendant le tournage** : l'ordinateur en grand ou à côté de la personne, les jingles (micros coupés le temps qu'ils
-  passent), les invités de Call à faire entrer ou sortir, l'ambiance de lumière.
+- **Pendant le tournage** : l'ordinateur en grand ou à côté de la personne, les médias (voir plus bas), les invités de Call à faire entrer ou sortir, l'ambiance de lumière.
 - **Le Stream Deck** du studio, branché sur le réseau : allumer, essayer, commencer, choisir une caméra, refaire, terminer.
+- **Le plateau en 3D** : la table, les personnes à leur place, les caméras, les projecteurs dans l'ambiance du moment et ce
+  que montrent les écrans, en direct. Le décor (un fichier GLB) et les emplacements se règlent dans le Core, onglet Plateau
+  du studio. L'écran de contrôle sorti en SDI, NDI ou 2110 reste sans 3D.
+- **Les médias** : vidéos, sons et images de l'émission, envoyés de l'ordinateur, pris dans le MAM ou sur un serveur du Core
+  (copiés dans l'émission). Jingle et In coupent les micros, Off les laisse ouverts et baisse le son, Fond et Image n'ont
+  pas de son. Ils se lancent à l'antenne ou sur un écran du plateau, une fois ou en boucle ; un écran du plateau est une
+  sortie du studio, reliée dans le Routage, et revient seul à son fond.
 - **Préparer** : qui est à table, sa caméra, son micro ; les invités à distance ; ce qui s'enregistre, se diffuse, et
   l'habillage. Une liste vérifie tout, et un essai fait parler chacun à son tour. Une émission se reprend d'une fois
   sur l'autre.

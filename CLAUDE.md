@@ -16,12 +16,15 @@ Rust (axum) + React (`web/`, @strata/ui). Textes et commits en français.
 - `src/power.rs` : allumer, éteindre, l'extinction seule. Au repos, rien n'est commandé.
 - `src/gear/` : vMix, ATEM, HyperDeck (et son FTP), les lumières (grandMA3 et CueCore dans `lights.rs`, un node DMX piloté en direct dans `dmx.rs`) ; `src/lead.rs` : qui réalise, l'automatique ou
   quelqu'un sur le mélangeur ; `src/rig.rs` : le studio tel que le Core le règle.
-- `src/insert.rs` : l'ordinateur et les jingles (ouverts d'avance, pour partir aussitôt) ; `src/calls.rs` : les invités de Call.
+- `src/insert.rs` : l'ordinateur et les médias à l'antenne (ouverts d'avance, pour partir aussitôt) ; `src/walls.rs` : ceux des
+  écrans du plateau ; `src/media.rs`, `src/mam.rs` : d'où ils viennent (page, serveurs, MOS du Core) ; `src/calls.rs` : les invités de Call.
 - `src/finish.rs`, `src/project.rs` : l'émission montée, le MP3, le projet de montage.
 - Verrous : ne jamais appeler `power::view`, `calls::view`… en tenant `guide`, `air` ou `power` : ils les prennent aussi.
 - `src/ptz.rs`, `src/sony.rs` : les caméras Sony (VISCA over IP, et leur page) ; `src/deck.rs` : les Stream Deck réseau (port 5343).
 - `src/retour.rs` : l'écran de contrôle en vidéo, dessiné avec `src/paint.rs` ; `web/src/guide/Stage.tsx` est le même en page.
 - `src/user.rs` : un droit par geste, les mêmes que dans `strata-app.toml` (un essai compare).
+- `web/src/plateau/` : le plateau en 3D, copie de `web/src/settings/studios/plateau/` du Core (à changer là-bas d'abord) ;
+  `web/src/Room.tsx` le remplit.
 - `web/src` : `Direct`, `Prepare`, `Takes`, `Setup`.
 
 ## Essais

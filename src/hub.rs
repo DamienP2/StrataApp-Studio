@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use strata_mxl::Mxl;
 
 pub use crate::rig::{Camera, Mixer, Recorder, Studio, HOME};
-use crate::{calls, core::Core, day, deck, dests, model, ptz, sony, speech, takes, App, Nudge};
+use crate::{calls, core::Core, day, deck, dests, mam, model, ptz, sony, speech, takes, App, Nudge};
 
 /// Ce que tous les studios partagent.
 pub struct Shared {
@@ -28,6 +28,9 @@ pub struct Shared {
     /// Ce que le Core donne : les profils, les serveurs de fichiers, le disque plein, le serveur trop chargé.
     pub profiles: RwLock<Vec<Value>>,
     pub servers: RwLock<Vec<Value>>,
+    /// Ceux où il lit des médias ; ceux des autres plugins.
+    pub reads: RwLock<Vec<Value>>,
+    pub mam: mam::Mam,
     pub full: Mutex<bool>,
     pub busy: Mutex<bool>,
     /// Les caméras motorisées, de tous les studios : elles répondent toutes au même port.
@@ -49,6 +52,8 @@ impl Shared {
             speech: Default::default(),
             profiles: Default::default(),
             servers: Default::default(),
+            reads: Default::default(),
+            mam: Default::default(),
             full: Default::default(),
             busy: Default::default(),
             heads: Default::default(),
@@ -225,6 +230,7 @@ pub fn follow(hub: &Arc<Hub>) {
                 let list = |k: &str| r[k].as_array().cloned().unwrap_or_default();
                 *s.profiles.write().unwrap() = list("profiles");
                 *s.servers.write().unwrap() = list("sends");
+                *s.reads.write().unwrap() = list("reads");
                 s.speech.set(&r["ai"][speech::NEED]);
                 if let Some(f) = r["storage"]["recordings"]["full"].as_bool() {
                     *s.full.lock().unwrap() = f;

@@ -1,11 +1,12 @@
 // Préparer : qui est à table et avec quelle caméra, ce qui s'enregistre et se diffuse ; puis vérifier et lancer.
 import { useEffect, useRef, useState } from 'react';
 import { Dropdown, Modal, Segmented, Switch, confirmDialog, openContextMenu, promptDialog, type MenuEntry } from '@strata/ui';
-import { ArrowDown, ArrowUp, Check, ChevronDown, Clapperboard, EllipsisVertical, Film, Layers, Mic, MicOff, Music, Pencil, Phone, Play, Plus, Server, Trash2, TriangleAlert, Users } from 'lucide-react';
-import { api, report, upload } from './api';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Clapperboard, CloudUpload, Database, EllipsisVertical, Layers, Mic, Music, Pencil, Phone, Play, Plus, Server, Trash2, TriangleAlert, Tv, Users } from 'lucide-react';
+import { api, here, report, upload } from './api';
+import { Browse, KIND, kinds, take, type Item } from './Media';
 import type { Props } from './App';
 import { Box, Face, Mood, Picture, Vu, first, frames, hasPicture, named, short, short2 } from './bits';
-import type { Dress, Jingle, Person, Show, State } from './types';
+import type { Dress, Jingle, Kind, Person, Show, State } from './types';
 import { day } from './util';
 
 const NEW: Person = { id: '', name: '', role: '', host: false, remote: false, cam: '', mic: '', channel: 0, invite: '' };
@@ -97,15 +98,34 @@ const RECORD = [['pgm', 'PGM'], ['mp3', 'MP3'], ['clean', 'CLEAN'], ['cams', 'Ch
 type Often = 'often' | 'rare' | 'never';
 const OFTEN: { value: Often; label: string }[] = [{ value: 'often', label: 'Souvent' }, { value: 'rare', label: 'Parfois' }, { value: 'never', label: 'Jamais' }];
 
-/** Les jingles de l'émission : un fichier chacun, et les micros coupés ou non pendant qu'il passe. */
-function Jingles({ s, may, set }: { s: Show; may: boolean; set: (b: Partial<Show>) => Promise<boolean> }) {
+/** Prendre des médias dans le MAM ou sur un serveur : ils se copient dans l'émission. */
+function PickDialog({ s, place, onClose }: { s: Show; place: 'mam' | 'files'; onClose: () => void }) {
+  const [on, setOn] = useState<Item | null>(null);
+  const [kind, setKind] = useState<Kind>('in');
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    if (!on || busy) return;
+    setBusy(true);
+    await take(s, on, kind).then(onClose, report);
+    setBusy(false);
+  };
+  return (
+    <Modal title={place === 'mam' ? 'Prendre dans le MAM' : 'Prendre sur un serveur'} wide onClose={onClose} onSubmit={() => void go()} footer={<>{on && !on.still && <Segmented<Kind> value={kind} onChange={setKind} options={kinds(on).map((k) => ({ value: k, label: KIND[k].name }))} />}<span className="sp" /><button type="button" className="btn" onClick={onClose}>Annuler</button><button type="button" className="btn pri" disabled={!on || busy} onClick={() => void go()}>{busy ? 'Copie en cours' : 'Ajouter'}</button></>}>
+      <div className="mpk"><Browse s={s} places={[place]} on={on?.id ?? ''} pick={(i) => (setOn(i), setKind(i.kind))} /></div>
+    </Modal>
+  );
+}
+
+/** Les médias de l'émission, leur genre, et ce que montrent les écrans du plateau au repos. */
+function Medias({ w, s, may, set }: { w: State; s: Show; may: boolean; set: (b: Partial<Show>) => Promise<boolean> }) {
   const [busy, setBusy] = useState<number | null>(null);
+  const [from, setFrom] = useState<'mam' | 'files' | ''>('');
   const pick = useRef<HTMLInputElement>(null);
   const send = async (l: File[]) => {
     try {
       for (const f of l) {
         setBusy(0);
-        await upload(`/api/shows/${s.id}/jingles?name=${encodeURIComponent(f.name.replace(/\.[^.]+$/, ''))}`, f, setBusy);
+        await upload(`/api/shows/${s.id}/jingles?name=${encodeURIComponent(f.name)}`, f, setBusy);
       }
     } catch (e) {
       report(e);
@@ -120,17 +140,33 @@ function Jingles({ s, may, set }: { s: Show; may: boolean; set: (b: Partial<Show
   };
   const more = (j: Jingle, i: number) => (e: React.MouseEvent) =>
     openContextMenu(e, [
-      { label: 'Renommer', icon: <Pencil size={16} />, onClick: () => void promptDialog({ title: 'Renommer le jingle', label: 'Nom', value: j.name, confirm: 'Renommer' }).then((n) => n?.trim() && put(j.id, { name: n })) },
+      { label: 'Renommer', icon: <Pencil size={16} />, onClick: () => void promptDialog({ title: 'Renommer le média', label: 'Nom', value: j.name, confirm: 'Renommer' }).then((n) => n?.trim() && put(j.id, { name: n })) },
       { label: 'Monter', icon: <ArrowUp size={16} />, disabled: !i, onClick: () => move(i, -1) },
       { label: 'Descendre', icon: <ArrowDown size={16} />, disabled: i === s.jingles.length - 1, onClick: () => move(i, 1) },
       'sep',
       { label: 'Supprimer', icon: <Trash2 size={16} />, danger: true, onClick: () => void confirmDialog({ title: `Supprimer ${j.name} ?`, confirm: 'Supprimer', danger: true }).then((ok) => ok && set({ jingles: s.jingles.filter((x) => x.id !== j.id) })) },
     ]);
+  const add = (e: React.MouseEvent) =>
+    openContextMenu(e, [
+      { label: 'Depuis cet ordinateur', icon: <CloudUpload size={16} />, onClick: () => pick.current?.click() },
+      { label: 'Depuis le MAM', icon: <Database size={16} />, onClick: () => setFrom('mam') },
+      { label: 'Depuis un serveur', icon: <Server size={16} />, onClick: () => setFrom('files') },
+    ]);
+  const back = s.jingles.find((j) => j.kind === 'back');
+  const rest = (black: boolean) => (black ? 'Noir' : back ? `Fond : ${back.name}` : 'Noir, sans fond');
   return (
-    <Box t="Jingles" r={may && <button type="button" className="btn sm" disabled={busy !== null} onClick={() => pick.current?.click()}>{busy === null ? <><Plus size={13} />Jingle</> : busy < 100 ? `Envoi ${busy} %` : 'Lecture…'}</button>}>
-      <input ref={pick} type="file" accept="video/*,audio/*" multiple hidden onChange={(e) => (void send([...(e.target.files ?? [])]), (e.target.value = ''))} />
-      {s.jingles.length ? <div className="jl">{s.jingles.map((j, i) => <div key={j.id}><i>{j.video ? <Film size={16} /> : <Music size={16} />}</i><b title={j.name}>{j.name}</b><small>{short2(j.ms)}</small><button type="button" className={`mt${j.mute ? ' on' : ''}`} disabled={!may} title={j.mute ? 'Laisser les micros ouverts' : 'Couper les micros pendant ce jingle'} onClick={() => put(j.id, { mute: !j.mute })}>{j.mute ? <MicOff size={14} /> : <Mic size={14} />}{j.mute ? 'Coupe les micros' : 'Micros ouverts'}</button>{may && <button type="button" className="ib" title="Plus" aria-label={`Plus, ${j.name}`} onClick={more(j, i)}><EllipsisVertical size={15} /></button>}</div>)}</div> : <p className="muted pad">Aucun</p>}
-    </Box>
+    <>
+      <Box t="Médias" r={may && <button type="button" className="btn sm" disabled={busy !== null} onClick={add}>{busy === null ? <><Plus size={13} />Média</> : busy < 100 ? `Envoi ${busy} %` : 'Lecture…'}</button>}>
+        <input ref={pick} type="file" accept="video/*,audio/*,image/*,.mxf" multiple hidden onChange={(e) => (void send([...(e.target.files ?? [])]), (e.target.value = ''))} />
+        {s.jingles.length ? <div className="jl">{s.jingles.map((j, i) => <div key={j.id}><span className="th">{j.video ? <img src={here(`/api/media/${j.id}/thumb`)} alt="" loading="lazy" /> : <Music size={16} />}</span><b title={j.name}>{j.name}</b><small>{j.still ? '' : short2(j.ms)}</small><span className="kd" title={KIND[j.kind].does}>{j.still || !may ? KIND[j.kind].name : <Dropdown<Kind> value={j.kind} options={kinds(j).map((k) => ({ value: k, label: KIND[k].name }))} onChange={(kind) => put(j.id, { kind })} />}</span>{may && <button type="button" className="ib" title="Plus" aria-label={`Plus, ${j.name}`} onClick={more(j, i)}><EllipsisVertical size={15} /></button>}</div>)}</div> : <p className="muted pad">Aucun</p>}
+      </Box>
+      {w.set.set.screens.length > 0 && <Box t="Écrans du plateau" r={<small>Au repos</small>}><div className="jl scs">{w.set.set.screens.map((x) => {
+        const v = s.screens[x.id];
+        const now1 = v === 'black' || s.jingles.some((j) => j.id === v) ? v : '';
+        return <div key={x.id}><i><Tv size={16} /></i><b>{x.name}</b><span className="kd wide">{may ? <Dropdown value={now1} options={[{ value: '', label: rest(x.back === 'black') }, ...(x.back === 'black' ? [] : [{ value: 'black', label: 'Noir' }]), ...s.jingles.filter((j) => j.video && (j.id !== back?.id || x.back === 'black')).map((j) => ({ value: j.id, label: j.name }))]} onChange={(k) => { const l = { ...s.screens }; if (k) l[x.id] = k; else delete l[x.id]; void set({ screens: l }); }} /> : now1 === 'black' ? 'Noir' : (s.jingles.find((j) => j.id === now1)?.name ?? rest(x.back === 'black'))}</span></div>;
+      })}</div></Box>}
+      {from && <PickDialog s={s} place={from} onClose={() => setFrom('')} />}
+    </>
   );
 }
 
@@ -224,7 +260,7 @@ export function Prepare({ w, can, airs, run }: Props) {
             {pc && <Box t="Ordinateur"><div className="frq"><div><span className="th"><Picture id={pc.input} ok={pc.ok} /></span><span><b>Ordinateur</b><small>{pc.linked ? (pc.ok ? 'Relié' : 'Pas d’image') : 'À relier à Studio dans le Routage'}</small></span><fieldset disabled={!place}><Segmented<'full' | 'side'> value={s.computer || 'full'} onChange={(computer) => void set({ computer })} options={[{ value: 'full', label: 'En grand' }, { value: 'side', label: 'À côté' }]} /></fieldset></div></div></Box>}
           </div>
           <div className="colr">
-            <Jingles s={s} may={can('studio.jingles')} set={set} />
+            <Medias w={w} s={s} may={can('studio.jingles')} set={set} />
             {w.lights && <Box t="Lumières">{w.lights.scenes.length ? <div className="mds wide2">{w.lights.scenes.map((x, i) => <button key={x.id} type="button" className={s.lights === x.id ? 'on' : ''} aria-pressed={s.lights === x.id} disabled={!place} onClick={() => void set({ lights: s.lights === x.id ? '' : x.id })}><Mood i={i} />{x.name}</button>)}</div> : <p className="muted pad">Aucune ambiance réglée dans ce studio</p>}</Box>}
             <Box t="Enregistrer"><div className="chs">{RECORD.map(([k, l]) => <Chip key={k} on={s.record.includes(k)} off={!can('studio.record') || !free || (k === 'vertical' && !w.setup.vertical)} title={k === 'vertical' && !w.setup.vertical ? 'Demande un profil H.264 dans le Core' : undefined} onClick={() => void set({ record: flip(s.record, k) })}>{l}</Chip>)}</div>{s.record.includes('cams') && s.record.includes('mics') && <p className="muted pad">Chaque caméra et chaque micro : le projet de montage Premiere et DaVinci est complet.</p>}</Box>
             <Box t="Diffuser">{casts.length ? <div className="chs">{casts.map((o) => <Chip key={o.id} on={s.send.includes(o.id)} off={!can('studio.broadcast')} title={o.channel === 'clean' ? 'CLEAN' : undefined} onClick={() => void set({ send: flip(s.send, o.id) })}>{o.name}</Chip>)}</div> : <p className="muted pad">Aucune sortie réseau reliée au programme dans le Routage</p>}</Box>

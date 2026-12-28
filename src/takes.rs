@@ -517,6 +517,7 @@ pub fn stop(app: &App) -> Result<(), String> {
     r.jobs.iter().for_each(|(_, j)| j.stop(at));
     devices(app, |_| Order::Stop);
     app.insert.stop();
+    app.walls.clear();
     app.insert.show(crate::insert::Doc::Off);
     let end = now_ms();
     app.out.hold(false);

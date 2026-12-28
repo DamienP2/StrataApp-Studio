@@ -19,6 +19,8 @@ mod insert;
 mod key;
 mod lead;
 mod live;
+mod mam;
+mod media;
 mod mix;
 mod model;
 mod paint;
@@ -36,6 +38,7 @@ mod strata;
 mod takes;
 mod user;
 mod voice;
+mod walls;
 
 use axum::{
     http::{header, HeaderValue, StatusCode, Uri},
@@ -126,8 +129,10 @@ pub struct App {
     /// Son mélangeur, ses enregistreurs.
     pub desk: gear::Desk,
     pub recorders: Mutex<HashMap<String, Arc<gear::Desk>>>,
-    /// L'ordinateur, le jingle : ce qui remplace le plateau un moment.
+    /// L'ordinateur, le média : ce qui remplace le plateau un moment.
     pub insert: insert::Insert,
+    /// Ses écrans de plateau.
+    pub walls: walls::Walls,
     /// La réalisation a pris la main sur le mélangeur ; l'entrée que Studio y a demandée.
     pub lead: Mutex<Option<lead::Lead>>,
     asked: Mutex<Option<u32>>,
@@ -178,6 +183,7 @@ impl App {
             desk: Default::default(),
             recorders: Default::default(),
             insert: Default::default(),
+            walls: Default::default(),
             lead: Default::default(),
             asked: Default::default(),
             scene: Default::default(),
@@ -218,7 +224,8 @@ impl App {
         thread("std-lumieres", gear::dmx::run);
         thread("std-node", gear::lights::watch);
         thread("std-allumage", power::watch);
-        thread("std-jingles", insert::follow);
+        thread("std-medias", insert::follow);
+        thread("std-ecrans", walls::run);
     }
 
     /// Un tournage est en cours.
@@ -273,10 +280,10 @@ impl App {
         let c = self.config();
         let of = |i: &model::Input| l.iter().find(|s| s.key == i.source);
         let mut want: Vec<_> = c.inputs.iter().filter_map(|i| Some((i.id.clone(), of(i)?.clone()))).collect();
-        for (k, _) in dests::CHANNELS {
-            let flow = self.flow(k);
-            let audio = if k == "screen" { vec![] } else { vec![format!("{flow}/audio")] };
-            want.push((k.into(), core::Source { audio, video: Some(flow), ..Default::default() }));
+        for (k, _) in dests::channels(&self.studio()) {
+            let flow = self.flow(&k);
+            let audio = if k == "pgm" || k == "clean" { vec![format!("{flow}/audio")] } else { vec![] };
+            want.push((k, core::Source { audio, video: Some(flow), ..Default::default() }));
         }
         self.feeds.follow(self, want);
         // Une caméra porte le nom donné dans le Core, les autres celui de leur source.

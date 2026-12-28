@@ -1,4 +1,4 @@
-//! Ce qui remplace le plateau un moment : l'ordinateur, en grand ou à côté de la personne, et les jingles. Le programme
+//! Ce qui remplace le plateau un moment : l'ordinateur, en grand ou à côté de la personne, et les médias. Le programme
 //! ([`crate::mix`]) les prend image par image ; avec un mélangeur, Studio les lui envoie sur son entrée à lui.
 use std::{
     io::Read,
@@ -25,7 +25,7 @@ use crate::{
     App,
 };
 
-/// Un jingle dure au plus dix minutes.
+/// Un média dure au plus dix minutes.
 const LONG: i64 = 600_000;
 /// Prêts d'avance, pour partir dès qu'on appuie : tant de jingles, d'au plus deux minutes.
 const READY: usize = 6;
@@ -61,18 +61,105 @@ impl Doc {
     }
 }
 
-/// Un jingle qui passe.
-struct Play {
-    j: Jingle,
+/// Le son d'un média qui passe.
+pub struct Voice {
+    pcm: Vec<f32>,
+    pos: usize,
+    /// Il part à cet instant (ms).
+    pub at: i64,
+    gain: f32,
+    repeat: bool,
+    /// Les micros se taisent.
+    pub mute: bool,
+}
+
+impl Voice {
+    pub fn add(&mut self, out: &mut [f32]) {
+        if now_ms() < self.at {
+            return;
+        }
+        let n = self.pcm.len();
+        if self.gain > 0.0 && n > 0 {
+            for (i, o) in out.iter_mut().enumerate() {
+                let k = self.pos + i;
+                let v = self.pcm.get(if self.repeat { k % n } else { k }).copied().unwrap_or(0.0);
+                *o = (*o + v * self.gain).clamp(-1.0, 1.0);
+            }
+        }
+        self.pos += out.len();
+    }
+
+    /// Depuis combien de temps il s'entend (ms).
+    fn ran(&self) -> i64 {
+        self.pos as i64 / 96
+    }
+}
+
+/// Comment un média se lit : en boucle, sur un écran debout.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct How {
+    pub repeat: bool,
+    pub tall: bool,
+}
+
+/// Un média qui passe.
+pub struct Play {
+    pub j: Jingle,
+    how: How,
     /// Sa première image à cet instant (ms).
-    at: i64,
+    pub at: i64,
     frames: Option<Receiver<Vec<u8>>>,
     child: Option<Child>,
     /// La dernière image, et combien sont passées.
     last: Vec<u8>,
     seen: usize,
-    pcm: Vec<f32>,
-    pos: usize,
+    /// Pris par qui le fait entendre.
+    pub voice: Option<Voice>,
+}
+
+impl Play {
+    /// Son image, `n` images après la dernière demandée ; ce qui n'est pas prêt répète la précédente.
+    pub fn frame(&mut self, out: &mut Vec<u8>) {
+        if now_ms() >= self.at {
+            let mut over = false;
+            if let Some(f) = &self.frames {
+                self.seen += 1;
+                // En retard sur son propre son : il rattrape.
+                while self.seen > 0 {
+                    match f.try_recv() {
+                        Ok(b) => (self.last, self.seen) = (b, self.seen - 1),
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => {
+                            over = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if over {
+                self.frames = None;
+            }
+        }
+        out.clear();
+        out.extend_from_slice(&self.last);
+    }
+
+    /// Fini après `ran` ms : ni une image, ni une boucle ne finit seule.
+    pub fn over(&self, ran: i64) -> bool {
+        !self.j.still && !self.how.repeat && ran >= self.j.ms && (self.frames.is_none() || ran >= self.j.ms + 1000)
+    }
+
+    pub fn start(&mut self, at: i64) {
+        self.at = at;
+        if let Some(v) = &mut self.voice {
+            v.at = at;
+        }
+    }
+
+    pub fn view(&self) -> Value {
+        json!({ "id": self.j.id, "name": self.j.name, "at": self.at, "ms": self.j.ms, "mute": self.j.mutes(), "kind": self.j.kind,
+            "still": self.j.still, "repeat": self.how.repeat })
+    }
 }
 
 impl Drop for Play {
@@ -89,11 +176,11 @@ impl Drop for Play {
 pub struct Insert {
     doc: Mutex<Doc>,
     play: Mutex<Option<Play>>,
-    /// Le jingle demandé, le temps qu'il s'ouvre.
+    /// Le média demandé, le temps qu'il s'ouvre.
     opening: Mutex<Option<String>>,
     /// Les micros sont coupés sur le mélangeur.
     muted: Mutex<bool>,
-    /// Les jingles de l'émission, ouverts d'avance, et le format de leurs images.
+    /// Les médias de l'émission, ouverts d'avance, et le format de leurs images.
     ready: Mutex<Vec<(Video, Play)>>,
 }
 
@@ -106,14 +193,14 @@ impl Insert {
         *self.doc.lock().unwrap() = d;
     }
 
-    /// Un jingle qui a une image est à l'écran.
+    /// Un média qui a une image est à l'écran.
     pub fn film(&self) -> bool {
         self.play.lock().unwrap().as_ref().is_some_and(|p| p.j.video)
     }
 
     /// Les micros se taisent.
     pub fn mute(&self) -> bool {
-        self.play.lock().unwrap().as_ref().is_some_and(|p| p.j.mute)
+        self.play.lock().unwrap().as_ref().is_some_and(|p| p.j.mutes())
     }
 
     pub fn stop(&self) {
@@ -121,44 +208,23 @@ impl Insert {
         *self.play.lock().unwrap() = None;
     }
 
-    /// L'image du jingle, `n` images après la dernière demandée ; ce qui n'est pas prêt répète la précédente.
+    /// L'image du média.
     pub fn picture(&self, out: &mut Vec<u8>) -> bool {
         let mut p = self.play.lock().unwrap();
         let Some(p) = p.as_mut().filter(|p| p.j.video) else { return false };
-        if now_ms() >= p.at {
-            let mut over = false;
-            if let Some(f) = &p.frames {
-                p.seen += 1;
-                // En retard sur son propre son : il rattrape.
-                while p.seen > 0 {
-                    match f.try_recv() {
-                        Ok(b) => (p.last, p.seen) = (b, p.seen - 1),
-                        Err(TryRecvError::Empty) => break,
-                        Err(TryRecvError::Disconnected) => {
-                            over = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            if over {
-                p.frames = None;
-            }
-        }
-        out.clear();
-        out.extend_from_slice(&p.last);
+        p.frame(out);
         true
     }
 
-    /// Le son du jingle, ajouté ; fini, il s'en va.
+    /// Le son du média, ajouté ; fini, il s'en va.
     pub fn sound(&self, out: &mut [f32]) {
         let mut l = self.play.lock().unwrap();
         let Some(p) = l.as_mut().filter(|p| now_ms() >= p.at) else { return };
-        if let Some(b) = p.pcm.get(p.pos..) {
-            out.iter_mut().zip(b).for_each(|(o, v)| *o = (*o + v).clamp(-1.0, 1.0));
-        }
-        p.pos += out.len();
-        if p.pos as i64 / 96 >= p.j.ms && (p.frames.is_none() || p.pos as i64 / 96 >= p.j.ms + 1000) {
+        let ran = p.voice.as_mut().map_or(0, |v| {
+            v.add(out);
+            v.ran()
+        });
+        if p.over(ran) {
             *l = None;
         }
     }
@@ -167,7 +233,7 @@ impl Insert {
         let p = self.play.lock().unwrap();
         json!({
             "doc": self.doc().said(),
-            "jingle": p.as_ref().map(|p| json!({ "id": p.j.id, "name": p.j.name, "at": p.at, "ms": p.j.ms, "mute": p.j.mute })),
+            "jingle": p.as_ref().map(Play::view),
             "opening": *self.opening.lock().unwrap(),
         })
     }
@@ -212,19 +278,36 @@ fn pcm(file: &Path) -> Vec<f32> {
     b.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
 }
 
-/// Ses images au format du programme, lues en avance.
-fn film(file: &Path, v: &Video) -> Result<(Child, Receiver<Vec<u8>>), String> {
-    let (w, h) = (v.width, v.height);
-    let rate = v.rate.0 * if v.interlaced { 2 } else { 1 };
-    let mut vf = format!(
-        "scale={w}:{h}:force_original_aspect_ratio=decrease:flags=bicubic,pad={w}:{h}:-1:-1,setsar=1,fps={rate}/{}",
-        v.rate.1
-    );
-    if v.interlaced {
-        vf += ",interlace=scan=tff";
+/// Ce que devient son image : entière au milieu (un fond remplit) ; sur un écran debout, couchée comme lui (il est
+/// pivoté d'un quart de tour vers la droite).
+fn shape(j: &Jingle, v: &Video, how: How) -> String {
+    let (w, h) = if how.tall { (v.height, v.width) } else { (v.width, v.height) };
+    let mut vf = if j.kind == "back" {
+        format!("scale={w}:{h}:force_original_aspect_ratio=increase:flags=bicubic,crop={w}:{h}")
+    } else {
+        // Une image fixe n'a pas les couleurs de la vidéo.
+        let c = if j.still { ":out_color_matrix=bt709:out_range=tv" } else { "" };
+        format!("scale={w}:{h}:force_original_aspect_ratio=decrease:flags=bicubic{c},pad={w}:{h}:-1:-1")
+    };
+    vf += ",setsar=1";
+    if how.tall {
+        vf += ",transpose=cclock";
     }
-    vf += ",format=yuv422p10le";
+    if !j.still {
+        vf += &format!(",fps={}/{}", v.rate.0 * if v.interlaced { 2 } else { 1 }, v.rate.1);
+        if v.interlaced {
+            vf += ",interlace=scan=tff";
+        }
+    }
+    vf + ",format=yuv422p10le"
+}
+
+/// Ses images au format du programme, lues en avance.
+fn film(file: &Path, j: &Jingle, v: &Video, how: How) -> Result<(Child, Receiver<Vec<u8>>), String> {
+    let vf = shape(j, v, how);
+    let again: &[&str] = if how.repeat && !j.still { &["-stream_loop", "-1"] } else { &[] };
     let mut c = ffmpeg()
+        .args(again)
         .arg("-i")
         .arg(file)
         .args(["-map", "0:v:0", "-vf", &vf, "-c:v", "v210", "-f", "rawvideo", "pipe:1"])
@@ -243,28 +326,32 @@ fn film(file: &Path, v: &Video) -> Result<(Child, Receiver<Vec<u8>>), String> {
     Ok((c, rx))
 }
 
-/// Ouvre un jingle : ses premières images et tout son son.
-fn open(file: &Path, j: Jingle, v: &Video) -> Result<Play, String> {
+/// Ouvre un média : ses premières images et tout son son.
+pub fn open(file: &Path, j: Jingle, v: &Video, how: How) -> Result<Play, String> {
     // Dès qu'il est lancé, ffmpeg s'arrête avec ceci.
-    let mut p = Play { j, at: 0, frames: None, child: None, last: vec![], seen: 0, pcm: vec![], pos: 0 };
+    let mut p = Play { j, how, at: 0, frames: None, child: None, last: vec![], seen: 0, voice: None };
     if p.j.video {
-        let (c, rx) = film(file, v)?;
+        let (c, rx) = film(file, &p.j, v, how)?;
         p.child = Some(c);
         p.last = rx.recv_timeout(Duration::from_secs(6)).map_err(|_| "ce fichier ne se lit pas")?;
-        p.frames = Some(rx);
+        p.frames = (!p.j.still).then_some(rx);
     }
-    p.pcm = pcm(file);
+    p.voice = Some(speaks(&p.j, how, if p.j.gain() > 0.0 { pcm(file) } else { vec![] }));
     Ok(p)
 }
 
-/// Le fil qui tient prêts les jingles de l'émission, studio allumé.
+fn speaks(j: &Jingle, how: How, pcm: Vec<f32>) -> Voice {
+    Voice { pcm, pos: 0, at: 0, gain: j.gain(), repeat: how.repeat, mute: j.mutes() }
+}
+
+/// Le fil qui tient prêts les médias de l'émission pour l'antenne, studio allumé.
 pub fn follow(app: &Arc<App>) {
     let mut bad: Vec<String> = vec![];
     while !app.gone() {
         std::thread::sleep(Duration::from_millis(300));
         let v = (*app.out.video.lock().unwrap()).filter(|_| app.lit());
         let c = app.config();
-        let short = |j: &&Jingle| j.ms <= SHORT;
+        let short = |j: &&Jingle| j.ms <= SHORT && j.kind != "back";
         let want: Vec<&Jingle> = c
             .current()
             .filter(|_| v.is_some())
@@ -279,19 +366,20 @@ pub fn follow(app: &Arc<App>) {
         if app.insert.play.lock().unwrap().is_some() || app.insert.opening.lock().unwrap().is_some() {
             continue;
         }
-        match open(&folder(&app.data_dir).join(&j.file), j.clone(), &v) {
+        match open(&folder(&app.data_dir).join(&j.file), j.clone(), &v, How::default()) {
             Ok(p) => app.insert.ready.lock().unwrap().push((v, p)),
             Err(_) => bad.push(j.file.clone()),
         }
     }
 }
 
-/// Lance un jingle ; vide : arrête celui qui passe.
-pub fn play(app: &Arc<App>, id: &str) -> Result<(), String> {
+/// Lance un média à l'antenne ; vide : arrête celui qui passe.
+pub fn play(app: &Arc<App>, id: &str, repeat: bool) -> Result<(), String> {
     app.insert.stop();
     if id.is_empty() {
         return Ok(());
     }
+    let how = How { repeat, tall: false };
     let c = app.config();
     let j = c.current().and_then(|s| s.jingles.iter().find(|j| j.id == id)).cloned().ok_or("this is no longer here")?;
     let v = app.out.video.lock().unwrap().ok_or("no camera has a picture")?;
@@ -300,24 +388,26 @@ pub fn play(app: &Arc<App>, id: &str) -> Result<(), String> {
         return Err("this is no longer here".into());
     }
     let go = |app: &App, mut p: Play| {
-        p.at = now_ms() + if p.j.video && app.studio().mixer.on() { LEAD } else { 0 };
+        p.start(now_ms() + if p.j.video && app.studio().mixer.on() { LEAD } else { 0 });
         *app.insert.play.lock().unwrap() = Some(p);
     };
     let ready = {
         let mut l = app.insert.ready.lock().unwrap();
-        l.iter().position(|(f, p)| *f == v && p.j.file == j.file).map(|i| l.swap_remove(i).1)
+        let same = |p: &Play| p.j.file == j.file && (j.still || p.how == how);
+        l.iter().position(|(f, p)| *f == v && same(p)).map(|i| l.swap_remove(i).1)
     };
-    if let Some(p) = ready {
-        // Son nom et sa coupure des micros ont pu changer depuis.
-        let mut p = p;
-        p.j = j;
+    // Son genre a pu changer depuis, et ce qu'on entend avec lui.
+    if let Some(mut p) = ready.filter(|p| p.j.gain() > 0.0 || j.gain() == 0.0) {
+        let pcm = p.voice.take().map(|v| v.pcm).unwrap_or_default();
+        p.voice = Some(speaks(&j, how, pcm));
+        (p.j, p.how) = (j, how);
         go(app, p);
         return Ok(());
     }
     *app.insert.opening.lock().unwrap() = Some(id.into());
     let app = app.clone();
     std::thread::spawn(move || {
-        let r = open(&file, j.clone(), &v);
+        let r = open(&file, j.clone(), &v, how);
         let mut wanted = app.insert.opening.lock().unwrap();
         // Arrêté, ou un autre demandé entre-temps.
         if wanted.as_ref() != Some(&j.id) {
@@ -333,10 +423,15 @@ pub fn play(app: &Arc<App>, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Les micros du mélangeur suivent le jingle.
+/// Les micros se taisent : un média le demande, à l'antenne ou sur un écran du plateau.
+pub fn mutes(app: &App) -> bool {
+    app.insert.mute() || app.walls.mute()
+}
+
+/// Les micros du mélangeur suivent le média.
 pub fn mics(app: &App) {
+    let mute = mutes(app);
     let mut was = app.insert.muted.lock().unwrap();
-    let mute = app.insert.mute();
     if *was != mute {
         *was = mute;
         sound(app, !mute);
@@ -351,10 +446,15 @@ pub fn sound(app: &App, on: bool) {
     }
 }
 
-/// Un fichier envoyé par une page : sa durée, s'il a une image.
-pub fn read(file: &Path) -> Result<(i64, bool), String> {
+/// Un fichier reçu : sa durée, s'il a une image, si elle est fixe.
+pub fn read(j: &mut Jingle, file: &Path) -> Result<(), String> {
     let o = Command::new("ffprobe")
-        .args(["-v", "error", "-show_entries", "format=duration:stream=codec_type:stream_disposition=attached_pic"])
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration,format_name:stream=codec_type:stream_disposition=attached_pic",
+        ])
         .args(["-of", "json"])
         .arg(file)
         .output()
@@ -365,18 +465,56 @@ pub fn read(file: &Path) -> Result<(i64, bool), String> {
     let video = l.iter().any(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1);
     let audio = l.iter().any(|s| s["codec_type"] == "audio");
     let ms = v["format"]["duration"].as_str().and_then(|d| d.parse::<f64>().ok()).map_or(0, |d| (d * 1000.0) as i64);
+    let still = v["format"]["format_name"].as_str().is_some_and(|f| f == "image2" || f.ends_with("_pipe"));
+    if video && still {
+        (j.ms, j.video, j.still) = (0, true, true);
+        return Ok(());
+    }
     if !(video || audio) || ms < 100 {
-        return Err("this is not a video or a sound".into());
+        return Err("this is not a video, a sound or a picture".into());
     }
     if ms > LONG {
-        return Err("a jingle lasts ten minutes at most".into());
+        return Err("a media lasts ten minutes at most".into());
     }
-    Ok((ms, video))
+    (j.ms, j.video, j.still) = (ms, video, false);
+    Ok(())
+}
+
+/// Sa vignette : à côté de son fichier, faite une fois.
+pub fn thumb(data: &Path, j: &Jingle) -> Option<PathBuf> {
+    let to = folder(data).join(format!("{}.jpg", j.id));
+    if j.video && !to.is_file() {
+        let at = format!("{:.2}", (j.ms as f64 / 3000.0).min(3.0));
+        let new = to.with_extension("new");
+        let vf = "scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:-1:-1,setsar=1";
+        let mut c = ffmpeg();
+        if !j.still {
+            c.args(["-ss", &at]);
+        }
+        c.arg("-i").arg(folder(data).join(&j.file)).args([
+            "-vf",
+            vf,
+            "-frames:v",
+            "1",
+            "-q:v",
+            "4",
+            "-f",
+            "mjpeg",
+            "-y",
+        ]);
+        if !c.arg(&new).status().is_ok_and(|s| s.success()) || std::fs::rename(&new, &to).is_err() {
+            let _ = std::fs::remove_file(new);
+        }
+    }
+    to.is_file().then_some(to)
 }
 
 /// Les fichiers dont plus aucune émission ne se sert.
 pub fn sweep(data: &Path, shows: &[Show]) {
-    let used = |n: &str| shows.iter().flat_map(|s| &s.jingles).any(|j| j.file == n);
+    let used = |n: &str| {
+        let own = |j: &Jingle| j.file == n || n.strip_suffix(".jpg") == Some(&j.id);
+        shows.iter().flat_map(|s| &s.jingles).any(own)
+    };
     for f in std::fs::read_dir(folder(data)).into_iter().flatten().flatten() {
         if !used(&f.file_name().to_string_lossy()) {
             let _ = std::fs::remove_file(f.path());
@@ -450,5 +588,37 @@ fn round_off(u: &mut [u8], w: usize, h: usize, a: Rect, r: i32) {
                 c.shade(x1 - k as i32, y, 1, 1, back(y), 255 - v);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_media_and_the_sound_around_it() {
+        let j = |kind: &str| Jingle { kind: kind.into(), video: true, ms: 1000, ..Jingle::default() };
+        assert!(j("in").mutes() && j("jingle").mutes() && !j("off").mutes() && !j("back").mutes());
+        let how = How { repeat: true, tall: false };
+        let mut v = speaks(&j("off"), how, vec![0.4, 0.8]);
+        let mut out = vec![0.1; 4];
+        v.add(&mut out);
+        let near = out.iter().zip([0.2, 0.3, 0.2, 0.3]).all(|(a, b)| (a - b).abs() < 1e-6);
+        assert!(near && !v.mute, "{out:?}");
+        // Un fond se tait.
+        let mut out = vec![0.1; 2];
+        speaks(&j("back"), how, vec![0.9; 2]).add(&mut out);
+        assert_eq!(out, [0.1, 0.1]);
+    }
+
+    #[test]
+    fn the_picture_of_a_standing_screen_lies_down() {
+        let v = Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
+        let j = Jingle { kind: "back".into(), video: true, ..Jingle::default() };
+        let s = shape(&j, &v, How { repeat: true, tall: true });
+        assert!(s.starts_with("scale=1080:1920:") && s.contains("crop=1080:1920") && s.contains("transpose"));
+        let j = Jingle { still: true, kind: "image".into(), ..j };
+        let s = shape(&j, &v, How::default());
+        assert!(s.starts_with("scale=1920:1080:") && !s.contains("fps") && !s.contains("transpose"));
     }
 }

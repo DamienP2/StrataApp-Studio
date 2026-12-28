@@ -74,6 +74,24 @@ impl Core {
         r.body_mut().read_json().map_err(|e| e.to_string())
     }
 
+    /// Une réponse lente : un dossier d'un serveur lointain.
+    pub fn slow(&self, path: &str) -> Result<Value, String> {
+        serde_json::from_slice(&self.raw(path, 16 << 20)?).map_err(|e| e.to_string())
+    }
+
+    /// Un fichier du Core.
+    pub fn raw(&self, path: &str, most: u64) -> Result<Vec<u8>, String> {
+        let r = self.agent.get(format!("{}{path}", self.base)).header(APP_HEADER, app_id());
+        let r = r.config().timeout_global(Some(Duration::from_secs(60))).build().call();
+        let mut r = r.map_err(|_| "the server does not answer".to_string())?;
+        let b = r.body_mut().with_config().limit(most).read_to_vec().map_err(|e| e.to_string())?;
+        if r.status().is_success() {
+            return Ok(b);
+        }
+        let v: Value = serde_json::from_slice(&b).unwrap_or_default();
+        Err(v["error"].as_str().map_or_else(|| r.status().to_string(), str::to_string))
+    }
+
     pub fn sources(&self) -> Result<(Vec<Source>, Option<String>), String> {
         let v = self.get("/api/sources")?;
         let l = v["sources"].as_array().map(|l| l.iter().filter_map(source).collect()).unwrap_or_default();

@@ -158,6 +158,14 @@ fn check(app: &App, id: &str) -> Option<Said> {
             }
         }
         "mics" => mics(app, show.filter(|s| s.people.iter().any(|p| !p.mic.is_empty() && !p.remote))?),
+        "walls" => {
+            let l = &st.set.screens;
+            (!l.is_empty()).then_some(())?;
+            match l.iter().find(|s| !app.walls.writes(&s.id)) {
+                Some(s) => Err(format!("{} attend une image", s.name)),
+                None => Ok(l.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")),
+            }
+        }
         "store" => space(app, show),
         "screen" => {
             let web = now_ms() - app.watched.load(Ordering::Relaxed) < 5000;
@@ -192,9 +200,10 @@ fn list(app: &App) -> Vec<(String, String)> {
         ("cameras", "Caméras"),
         ("mixer", mixer),
         ("mics", "Micros"),
+        ("walls", "Écrans du plateau"),
         ("store", "Espace disque"),
     ]
-    .map(|(a, b)| (a.into(), b.into()))
+    .map(|(a, b): (&str, &str)| (a.into(), b.into()))
     .to_vec();
     l.extend(st.recorders.iter().map(|r| (r.id.clone(), r.name.clone())));
     l.push(("screen".into(), "Écran de contrôle".into()));
@@ -281,6 +290,7 @@ pub fn off(app: &App) -> Result<(), String> {
         return Err("not while it is running".into());
     }
     app.insert.stop();
+    app.walls.clear();
     app.insert.show(insert::Doc::Off);
     app.guide.lock().unwrap().who.clear();
     app.set_lit(false);

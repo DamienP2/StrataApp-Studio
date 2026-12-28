@@ -1,13 +1,14 @@
 // Le parcours du journaliste, sur une tablette : l'émission, les invités, le test, le tournage, puis la relecture.
 import { useEffect, useRef, useState } from 'react';
 import { Dropdown, Modal, Switch, TopBar, confirmDialog, toast } from '@strata/ui';
-import { ArrowLeft, ArrowRight, Check, Copy, Lightbulb, Link2, Mic, Minus, Plus, Search, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Copy, Lightbulb, Link2, Mic, Minus, Pencil, Plus, Search, Zap } from 'lucide-react';
 import { api, here, report } from '../api';
 import { ShowDialog } from '../Prepare';
 import type { Guest, Person, Place, Right, Show, State } from '../types';
 import { hm, now, useNow } from '../util';
-import { Mood, post } from '../bits';
-import { Av, B, Eye, Level, Steps, asks, first, minutes, useAwake } from './parts';
+import { Mood, named, post } from '../bits';
+import { Room, label, sitsOf } from '../Room';
+import { Av, B, Eye, Level, Steps, asks, first, minutes, useAwake, useWide } from './parts';
 import { Aim } from './Aim';
 import { Ending, Rest, Starting, coming } from './Power';
 import { Review } from './Review';
@@ -155,17 +156,15 @@ const Row = ({ n, sub, end }: { n: string; sub: string; end: React.ReactNode }) 
 function Guests({ w, s, can, airs, end, go }: Trip & { s: Show; go: Go }) {
   const [q, setQ] = useState('');
   const [who, setWho] = useState('');
+  const [box, setBox] = useState('');
   const [invite, setInvite] = useState(false);
   const find = useRef<HTMLInputElement>(null);
   const may = can('studio.people');
-  const here = [...s.people.filter((p) => !p.remote)].sort((a, b) => +b.host - +a.host);
+  const wide = useWide();
+  const sits = sitsOf(s, w.set, may);
+  const name = (id: string) => (id ? named(w, id) || 'Plus là' : 'Aucun');
   const away = s.people.filter((p) => p.remote);
   const calls = w.guests.list.filter((g) => !g.person);
-  const n = here.length + s.free.length + (may && !s.free.length ? 1 : 0);
-  const at = (i: number) => {
-    const a = -Math.PI / 2 + (i / Math.max(1, n)) * 2 * Math.PI;
-    return { left: `calc(50% + ${Math.cos(a).toFixed(4)} * var(--rx))`, top: `calc(50% + ${Math.sin(a).toFixed(4)} * var(--ry))` };
-  };
   const add = async (name: string, role: string) => {
     const [f, ...free] = s.free;
     if (await seat(s, { people: [...s.people, { ...NEW, name, role, ...f }], free })) setQ('');
@@ -175,27 +174,30 @@ function Guests({ w, s, can, airs, end, go }: Trip & { s: Show; go: Go }) {
   const known = w.known.filter((k) => absent(k) && !due.some((d) => same(d.name, k.name)));
   const role = (x: string) => w.known.find((k) => same(k.name, x))?.role ?? '';
   const exact = !q.trim() || [...due, ...known, ...s.people].some((x) => same(x.name, q));
-  const p = s.people.find((x) => x.id === who);
+  const p = s.people.find((x) => x.id === who) ?? s.people.find((x) => x.host) ?? s.people[0];
+  const edited = s.people.find((x) => x.id === box);
+  const pick = (id: string) => (id.startsWith('#') ? find.current?.focus() : setWho(id));
+  const over = (id: string) => {
+    if (id.startsWith('#')) return <button type="button" className="s3d-tag add" title="Place libre" aria-label="Place libre" onClick={() => pick(id)}><Plus size={16} /></button>;
+    return label(p?.id === id, first(s.people.find((x) => x.id === id)?.name ?? ''), undefined, () => pick(id));
+  };
   const plus = (name: string, r: string) => may && <button type="button" className="ic" title={`Ajouter ${name}`} aria-label={`Ajouter ${name}`} onClick={() => void add(name, r)}><Plus size={18} /></button>;
   return (
-    <div className="tab">
+    <div className="tab g3">
       <TopBar module="Studio" end={end}><Steps on={1} go={go} /></TopBar>
-      <div className="room">
-        <div className="plan">
-          <h2>Qui est là ?</h2><i className="t1" /><i className="t2" />
-          {here.map((x, i) => <button key={x.id} type="button" className="chair" style={at(i)} disabled={!may} onClick={() => setWho(x.id)}><Av n={x.name} s={64} /><b>{x.name}</b><small>{x.role}</small></button>)}
-          {(s.free.length ? s.free : may ? [null] : []).map((_, i) => <button key={i} type="button" className="chair add" style={at(here.length + i)} disabled={!may} onClick={() => find.current?.focus()}><span><Plus size={22} strokeWidth={1.6} /></span><small>Place libre</small></button>)}
-        </div>
-        <aside>
+      <Room c="full" set={w.set} sits={sits} looks={w.lights?.on ? w.looks[w.lights.on] : null} walls={w.walls} view={wide ? { size: 5, tilt: 31, cx: -0.17, cy: 0.03 } : { size: 6, tilt: 31, cx: 0, cy: 0.25 }} state={{ focus: p?.id, lamps: false }} names={over} onPick={(h) => h?.kind === 'seat' && pick(h.id)} />
+      <h2 className="q3">Qui est là ?</h2>
+        <aside className="sd3">
+          {p && <section className="cur"><div className="ln"><Av n={p.name} s={46} /><span><b>{p.name}</b><small>{p.role}</small></span>{may && <button type="button" className="ic" title="Modifier" aria-label={`Modifier ${p.name}`} onClick={() => setBox(p.id)}><Pencil size={17} /></button>}</div>
+            <div className="kv"><span>Caméra</span><b>{name(p.cam)}</b><span>Micro</span><b>{name(p.mic)}</b></div></section>}
           {may && <label className="find"><Search size={17} /><input ref={find} value={q} maxLength={60} placeholder="Chercher ou écrire un nom" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && q.trim() && !exact && void add(q, '')} /></label>}
           {!exact && <Row n={q.trim()} sub="Nouvelle personne" end={plus(q.trim(), '')} />}
           {!q && (away.length > 0 || calls.length > 0 || can('studio.invite')) && <section><h3>À distance</h3>{calls.map((g) => <div key={g.id} className="far1"><Far w={w} g={g} /><div><span><b>{g.name}</b><small>{waits(g)}</small></span>{can('studio.guests') && airs && <B c="main sm" off={!w.guests.linked} title={w.guests.linked ? undefined : 'Aucun canal de Call relié à ce studio dans le Routage'} onClick={() => enter(g, true)}>Faire entrer</B>}</div></div>)}{away.map((x) => <button key={x.id} type="button" className="who" disabled={!may} onClick={() => setWho(x.id)}><Row n={x.name} sub={x.role} end={seen(w, x.cam) ? <span className="st ok">Connecté</span> : <span className="st">Attendu</span>} /></button>)}{can('studio.invite') && <B c="link" onClick={() => setInvite(true)}><Link2 size={17} />Inviter par un lien</B>}</section>}
           {due.length > 0 && <section><h3>Prévus aujourd’hui</h3>{due.slice(0, 5).map((x) => <Row key={x.name} n={x.name} sub={role(x.name)} end={plus(x.name, role(x.name))} />)}</section>}
           {known.length > 0 && <section><h3>Déjà venus</h3>{known.slice(0, q ? 8 : 5).map((x) => <Row key={x.name} n={x.name} sub={x.role} end={plus(x.name, x.role)} />)}</section>}
         </aside>
-      </div>
-      <footer className="ft"><B c="soft" onClick={() => go(0)}><ArrowLeft size={18} />Retour</B><i /><B c="main" off={!s.people.length} onClick={() => go(2)}>Tester<ArrowRight size={18} /></B></footer>
-      {p && <PersonBox key={p.id} w={w} s={s} p={p} can={can} onClose={() => setWho('')} />}
+      <footer className="ft ab"><B c="soft" onClick={() => go(0)}><ArrowLeft size={18} />Retour</B><i /><B c="main" off={!s.people.length} onClick={() => go(2)}>Tester<ArrowRight size={18} /></B></footer>
+      {edited && <PersonBox key={edited.id} w={w} s={s} p={edited} can={can} onClose={() => setBox('')} />}
       {invite && <InviteBox s={s} onClose={() => setInvite(false)} />}
     </div>
   );
