@@ -185,7 +185,7 @@ function Guests({ w, s, can, airs, end, go }: Trip & { s: Show; go: Go }) {
   return (
     <div className="tab g3">
       <TopBar module="Studio" end={end}><Steps on={1} go={go} /></TopBar>
-      <Room c="full" set={w.set} sits={sits} looks={w.lights?.on ? w.looks[w.lights.on] : null} walls={w.walls} view={wide ? { size: 5, tilt: 31, cx: -0.17, cy: 0.03 } : { size: 6, tilt: 31, cx: 0, cy: 0.25 }} state={{ focus: p?.id, lamps: false }} names={over} onPick={(h) => h?.kind === 'seat' && pick(h.id)} />
+      <Room c="full" set={w.set} sits={sits} looks={w.lights?.on ? w.looks[w.lights.on] : null} walls={w.walls} view={wide ? { size: 5, tilt: 31, cx: -0.17, cy: 0.03 } : { size: 4.2, tilt: 31, cx: 0, cy: -0.22 }} state={{ focus: p?.id, lamps: false }} names={over} onPick={(h) => h?.kind === 'seat' && pick(h.id)} />
       <h2 className="q3">Qui est là ?</h2>
         <aside className="sd3">
           {p && <section className="cur"><div className="ln"><Av n={p.name} s={46} /><span><b>{p.name}</b><small>{p.role}</small></span>{may && <button type="button" className="ic" title="Modifier" aria-label={`Modifier ${p.name}`} onClick={() => setBox(p.id)}><Pencil size={17} /></button>}</div>
