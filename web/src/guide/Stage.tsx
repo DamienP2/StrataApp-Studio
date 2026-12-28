@@ -1,9 +1,9 @@
-// L'écran de contrôle (`/e/<code>`), en 1920 × 1080 mis à l'échelle : la consigne, le décompte, le programme plein écran
+// L'écran de contrôle (`/ecran/<studio>-<code>`), en 1920 × 1080 mis à l'échelle : la consigne, le décompte, le programme plein écran
 // et le temps. `src/retour.rs` dessine la même chose pour une sortie du serveur.
 import { useEffect, useState } from 'react';
 import { Check, RotateCcw } from 'lucide-react';
 import type { LookDoc, StudioSet } from '../plateau/set';
-import { Room, label, type Sit } from '../Room';
+import { Room, emptySits, label, type Sit } from '../Room';
 import { connect } from '../live';
 import type { Power, Redo, Tried, Wall } from '../types';
 import { Lines, Mark } from './Power';
@@ -29,12 +29,12 @@ interface Seen {
   walls: Wall[];
   /** Qui est assis où. */
   seats: Sit[] | null;
-  free: number;
 }
 
 /** Le plateau, tel qu'il est à cet instant. */
 function Set3({ s, code, dark, ...p }: { s: Seen; code: string; dark?: boolean } & Pick<Parameters<typeof Room>[0], 'view' | 'state' | 'names' | 'c'>) {
-  const sits = [...(s.seats ?? []), ...Array.from({ length: s.seats?.length ? s.free : s.set.set.table.places.length }, (_, i) => ({ id: `#${i}`, empty: true }))];
+  const l = s.seats ?? [];
+  const sits = [...l, ...emptySits(l, s.set)];
   return <Room set={s.set} sits={sits} looks={dark ? [] : s.look} walls={s.walls} free={false} url={(f) => `/e/api/${code}/decor/${f}`} {...p} />;
 }
 
@@ -61,15 +61,16 @@ function Face({ s, code }: { s: Seen; code: string }) {
       const [a, b] = again(s.redo);
       return <div className="plx qt"><Eye id="pgm" soft c="far" /><span className="over"><RotateCcw size={44} strokeWidth={1.7} />{a}</span><blockquote className={b.length > 90 ? 'long' : ''}>{b}</blockquote></div>;
     }
-    const long = Math.max(1, s.when?.minutes ?? 30) * 60000;
+    // Sans durée prévue : le temps écoulé suffit.
+    const long = (s.when?.minutes ?? 30) * 60000;
     const left = long - (t - s.roll.at);
-    const soon = left <= 300_000;
+    const soon = long > 0 && left <= 300_000;
     return (
       <div className="plx"><Eye id="pgm" big /><div className="shade low" /><span className={`rec ${s.hold ? 'wait' : ''}`}><i />{s.hold ? 'Image d’attente' : s.roll.live ? 'En direct' : 'Tournage'}</span>
         <div className={`tms ${soon ? 'soon' : ''}`}><div><small>Écoulé</small><b>{mmss(Math.max(0, t - s.roll.at))}</b></div>
           {soon ? <div className="nx"><small>Pensez à</small><b>Conclure</b></div> : s.next && <div className="nx"><small>Ensuite</small><b>{s.next}</b></div>}
-          <div className="left"><small>{left >= 0 ? 'Restant' : 'Dépassement'}</small><b>{mmss(Math.abs(left))}</b></div>
-          <i><em style={{ width: `${Math.min(100, Math.max(0.5, ((t - s.roll.at) / long) * 100))}%` }} /></i></div></div>
+          {long > 0 && <div className="left"><small>{left >= 0 ? 'Restant' : 'Dépassement'}</small><b>{mmss(Math.abs(left))}</b></div>}
+          {long > 0 && <i><em style={{ width: `${Math.min(100, Math.max(0.5, ((t - s.roll.at) / long) * 100))}%` }} /></i>}</div></div>
     );
   }
   if (s.test) {

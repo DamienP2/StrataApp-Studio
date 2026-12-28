@@ -131,8 +131,8 @@ fn asks(n: &str, state: &str, other: &str) -> (String, String) {
             let v = other.to_lowercase().starts_with(|c| "aeiouyhàâéèêëîïôöùûü".contains(c));
             (format!("C’est le micro {}{other} qui réagit", if v { "d’" } else { "de " }), say)
         }
-        "mute" => (format!("{f} n’a pas de micro"), "À choisir dans la régie".into()),
-        "dark" => (format!("Pas d’image de {f}"), "À vérifier dans la régie".into()),
+        "mute" => (format!("{f} n’a pas de micro"), "À choisir sur la tablette".into()),
+        "dark" => (format!("Pas d’image de {f}"), "Caméra à vérifier".into()),
         _ => (String::new(), say),
     }
 }
@@ -359,9 +359,10 @@ fn list(k: &mut Cache, u: &mut [u8], w: usize, h: usize, title: &str, rows: &[Va
 /// Le programme plein écran, et une ligne en bas : écoulé, où l'on en est, restant.
 fn rolling(k: &mut Cache, u: &mut [u8], w: usize, h: usize, s: &Value, since: i64) {
     let z = h as f32 / 1080.0;
-    let long = s["when"]["minutes"].as_i64().unwrap_or(30).max(1) * 60_000;
+    // Sans durée prévue : le temps écoulé suffit.
+    let long = s["when"]["minutes"].as_i64().unwrap_or(30) * 60_000;
     let left = long - since.max(0);
-    let (soon, hold) = (left <= 300_000, s["hold"] == true);
+    let (soon, hold) = (long > 0 && left <= 300_000, s["hold"] == true);
     veil(u, w, h, 0.7, 235);
     let mut c = Canvas::new(u, w, 0..h);
     let px = |v: f32| (v * z).round() as i32;
@@ -379,24 +380,20 @@ fn rolling(k: &mut Cache, u: &mut [u8], w: usize, h: usize, s: &Value, since: i6
     let (l, r, y) = (60.0 * z, w as f32 - 60.0 * z, h as f32 - 104.0 * z);
     c.text(k, Face::Semi, 32.0 * z, 0.0, l, y - 84.0 * z, Align::Left, SOFT, "Écoulé");
     c.text(k, Face::Semi, 92.0 * z, 0.0, l, y, Align::Left, WHITE, &clock(since.max(0)));
-    c.text(
-        k,
-        Face::Semi,
-        32.0 * z,
-        0.0,
-        r,
-        y - 84.0 * z,
-        Align::Right,
-        SOFT,
-        if left < 0 { "Dépassement" } else { "Restant" },
-    );
-    c.text(k, Face::Semi, 92.0 * z, 0.0, r, y, Align::Right, if soon { AMBER } else { WHITE }, &clock(left));
+    if long > 0 {
+        let says = if left < 0 { "Dépassement" } else { "Restant" };
+        c.text(k, Face::Semi, 32.0 * z, 0.0, r, y - 84.0 * z, Align::Right, SOFT, says);
+        c.text(k, Face::Semi, 92.0 * z, 0.0, r, y, Align::Right, if soon { AMBER } else { WHITE }, &clock(left));
+    }
     let next = s["next"].as_str().unwrap_or_default();
     let (small, big) = if soon { ("Pensez à", "Conclure") } else { ("Ensuite", next) };
     if !big.is_empty() {
         let big = k.clip(Face::Semi, 60.0 * z, 0.0, big, w as f32 * 0.42);
         c.text(k, Face::Semi, 32.0 * z, 0.0, w as f32 / 2.0, y - 84.0 * z, Align::Center, SOFT, small);
         c.text(k, Face::Semi, 60.0 * z, 0.0, w as f32 / 2.0, y - 4.0 * z, Align::Center, WHITE, &big);
+    }
+    if long == 0 {
+        return;
     }
     let (bar, y) = (r - l, h as i32 - px(34.0));
     c.round(l as i32, y, bar as i32, px(8.0), [px(4.0); 4], WHITE, 50);

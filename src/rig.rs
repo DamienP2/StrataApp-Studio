@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 /// Le studio de départ.
 pub const HOME: &str = "studio";
 
-/// Les entrées qu'un studio a en plus de ses caméras : l'ordinateur, les retours du mélangeur.
-pub const EXTRAS: [&str; 3] = ["pc", "mpgm", "mclean"];
+/// Les entrées qu'un studio a en plus de ses caméras : les retours du mélangeur.
+pub const EXTRAS: [&str; 2] = ["mpgm", "mclean"];
 
-/// L'entrée `pc` d'un studio : `pc`, ou `<studio>-pc`.
+/// L'entrée `mpgm` d'un studio : `mpgm`, ou `<studio>-mpgm`.
 pub fn extra(studio: &str, k: &str) -> String {
     if studio == HOME {
         k.into()
@@ -59,7 +59,8 @@ doc! {
         station: String,
         address: String,
     }
-    /// Une entrée du mélangeur, et ce qu'elle porte : une caméra, `pc`, `studio`, `mics`, `call:<n>`.
+    /// Une entrée du mélangeur, et ce qu'elle porte : une caméra, `in:<entrée>` (une autre source), `studio`, `mics`,
+    /// `call:<n>`.
     Plug {
         n: u32,
         key: String,
@@ -198,8 +199,6 @@ doc! {
         controls: Vec<Control>,
         /// L'écran de contrôle : `web` ou `output`.
         screen: String,
-        /// Un ordinateur se montre (l'entrée `pc`).
-        computer: bool,
         mixer: Mixer,
         store: Store,
         recorders: Vec<Recorder>,
@@ -245,7 +244,12 @@ impl Studio {
         self.cameras.iter().find(|c| c.id == id)
     }
 
-    /// Ses entrées toujours là, et leurs noms : une par caméra, l'ordinateur, les retours du mélangeur.
+    /// Les places à table.
+    pub fn seats(&self) -> usize {
+        self.set.table.places.len().clamp(1, 16)
+    }
+
+    /// Ses entrées toujours là, et leurs noms : une par caméra, les retours du mélangeur.
     pub fn inputs(&self) -> Vec<(String, String)> {
         let mut l: Vec<_> = self.cameras.iter().map(|c| (c.id.clone(), c.name.clone())).collect();
         let mut more = |on: bool, k: &str, name: &str| {
@@ -253,7 +257,6 @@ impl Studio {
                 l.push((extra(&self.id, k), name.into()));
             }
         };
-        more(self.computer, "pc", "Ordinateur");
         more(!self.mixer.kind.is_empty(), "mpgm", "PGM du mélangeur");
         more(!self.mixer.kind.is_empty(), "mclean", "CLEAN du mélangeur");
         l
@@ -270,13 +273,13 @@ mod tests {
 
     #[test]
     fn what_comes_with_a_studio() {
-        let mut s = Studio { id: "s-1".into(), computer: true, ..Studio::home() };
+        let mut s = Studio { id: "s-1".into(), ..Studio::home() };
         s.cameras = vec![Camera { id: "c".into(), name: "Large".into(), ..Camera::default() }];
         s.mixer.kind = "atem".into();
         let ids: Vec<_> = s.inputs().into_iter().map(|i| i.0).collect();
-        assert_eq!(ids, ["c", "s-1-pc", "s-1-mpgm", "s-1-mclean"]);
-        assert!(s.has("s-1-pc") && !s.has("pc") && is_extra("pc") && is_extra("s-1-mpgm"));
-        assert!(!is_extra("c") && !is_extra("xpc") && !is_extra("6a5b"));
+        assert_eq!(ids, ["c", "s-1-mpgm", "s-1-mclean"]);
+        assert!(s.has("s-1-mpgm") && !s.has("mpgm") && is_extra("mpgm") && is_extra("s-1-mpgm"));
+        assert!(!is_extra("c") && !is_extra("pc") && !is_extra("xmpgm"));
         let c = Camera { address: "10.1.2.3".into(), port: 5000, ..Camera::default() };
         assert_eq!((c.visca().as_str(), c.host()), ("10.1.2.3:5000", "10.1.2.3"));
     }

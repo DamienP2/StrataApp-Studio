@@ -4,7 +4,7 @@ import { Segmented } from '@strata/ui';
 import { Circle, Headphones, Phone, PhoneOff, Play, Sparkles, Square } from 'lucide-react';
 import { api, report } from './api';
 import type { Props } from './App';
-import { Box, Face, Mood, Picture, Vu, color, first, frames, hasPicture, named, post, short2 } from './bits';
+import { Box, Face, Mood, Picture, Vu, color, first, frames, hasPicture, named, post, short, short2 } from './bits';
 import { Far, enter, waits } from './guide/Journey';
 import { listen, useSolo } from './live';
 import { KIND, launch, playing, remains, right, useBeat } from './Media';
@@ -82,10 +82,12 @@ export function Direct({ w, can, airs, run, go }: Props) {
   const pace = airs && can('studio.pace');
   const ears = can('studio.listen');
   const { lead } = w;
-  const pc = w.computer?.linked ? w.computer : null;
-  const doc = w.insert.doc;
+  const more = w.inputs.filter((i) => s.sources[i.id]);
+  const { doc, source } = w.insert;
+  // Une autre source en grand, ou celle que prépare la réalisation.
+  const other = (id: string) => w.inputs.find((i) => i.id === id && i.kind === 'source');
   // Le programme tel qu'il sort du mélangeur, s'il revient à Studio.
-  const back = w.mixer && w.inputs.find((i) => i.extra && i.ok && i.id.endsWith('mpgm'))?.id;
+  const back = w.mixer && w.inputs.find((i) => i.kind === 'return' && i.ok && i.id.endsWith('mpgm'))?.id;
   // La réalisation a la main : ce qu'elle prépare ; sinon le plan suivant.
   const next = lead ? lead.next : air.next?.cam;
   const files = w.roll?.files ?? [];
@@ -97,23 +99,26 @@ export function Direct({ w, can, airs, run, go }: Props) {
         <div className="two">
           <div className="scr2">
             <Picture id={back || 'pgm'} big ok={!!back || (!!air.cam && w.programme.alive)} />
-            <span className="lb"><span className="pil air"><i />Antenne</span>{w.insert.jingle ? w.insert.jingle.name : doc === 'full' ? 'Ordinateur' : air.cam && label(air.cam)}{doc === 'side' && !w.insert.jingle && ' et l’ordinateur'}</span>
+            <span className="lb"><span className="pil air"><i />Antenne</span>{w.insert.jingle ? w.insert.jingle.name : doc === 'full' ? named(w, source) : air.cam && label(air.cam)}{doc === 'side' && !w.insert.jingle && ` et ${named(w, source)}`}</span>
             {ears && <button type="button" className={`hp${solo === 'pgm' ? ' on' : ''}`} title="Écouter le programme" aria-label="Écouter le programme" aria-pressed={solo === 'pgm'} onClick={() => listen(solo === 'pgm' ? null : 'pgm')}><Headphones size={17} /></button>}
           </div>
           <button type="button" className="scr2" disabled={!hand || !next || !!lead} title={hand && !lead ? 'Passer à cette image (Espace)' : undefined} onClick={() => cut('')}>
             {next && <Picture id={next} big ok={hasPicture(w, next)} />}
-            <span className="lb"><span className="pil nxt">{lead ? 'Préparation' : 'Ensuite'}</span>{next && (next === pc?.input ? 'Ordinateur' : label(next))}</span>
+            <span className="lb"><span className="pil nxt">{lead ? 'Préparation' : 'Ensuite'}</span>{next && (other(next) ? named(w, next) : label(next))}</span>
             {!lead && air.next?.why && <span className="why2">{air.next.why}</span>}
           </button>
         </div>
-        <div className="cams" style={{ '--n': Math.max(5, Math.min(cams.length + (pc ? 1 : 0), 8)) } as React.CSSProperties}>
+        <div className="cams" style={{ '--n': Math.max(5, Math.min(cams.length + more.length, 8)) } as React.CSSProperties}>
           {cams.map((id, i) => (
             <button key={id} type="button" disabled={!hand || !hasPicture(w, id)} title={hand && i < 9 ? `Mettre à l’antenne (${i + 1})` : undefined} onClick={() => cut(id)}>
               <div><Picture id={id} ok={hasPicture(w, id)} />{id === air.cam && doc !== 'full' ? <span className="pil air"><i />Antenne</span> : id === next && <span className="pil nxt">{lead ? 'Préparation' : 'Ensuite'}</span>}</div>
               <span><i style={{ background: color(w, id) }} /><b>{named(w, id)}</b><em>{frames(s, id)}</em></span>
             </button>
           ))}
-          {pc && <button type="button" disabled={!airs || !can('studio.computer') || (!doc && !pc.ok)} title={doc ? 'Retirer l’ordinateur' : 'Montrer l’ordinateur'} onClick={() => post('/api/computer', { how: doc ? '' : s.computer || 'full' })}><div><Picture id={pc.input} ok={pc.ok} />{doc ? <span className="pil air"><i />Antenne</span> : next === pc.input && <span className="pil nxt">Préparation</span>}</div><span><b>Ordinateur</b><em>{(doc || s.computer) === 'side' ? 'À côté' : 'En grand'}</em></span></button>}
+          {more.map((i) => {
+            const on = !!doc && source === i.id;
+            return <button key={i.id} type="button" disabled={!airs || !can('studio.computer') || (!on && !i.ok)} title={on ? 'Retirer' : 'Montrer'} onClick={() => post('/api/source', { id: i.id, how: on ? '' : s.sources[i.id] })}><div><Picture id={i.id} ok={i.ok} />{on ? <span className="pil air"><i />Antenne</span> : next === i.id && <span className="pil nxt">Préparation</span>}</div><span><b>{short(w, i)}</b><em>{(on ? doc : s.sources[i.id]) === 'side' ? 'À côté' : 'En grand'}</em></span></button>;
+          })}
         </div>
         <div className="rg3">
           <Room set={w.set} sits={sitsOf(s, w.set)} looks={w.lights?.on ? w.looks[w.lights.on] : null} walls={w.walls} fps={20} view={{ size: 5.2, tilt: 33, cx: 0, cy: 0.02 }} state={{ talks: air.voices ?? [], air: air.cam, lamps: false }}

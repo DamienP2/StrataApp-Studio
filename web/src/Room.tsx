@@ -8,27 +8,25 @@ import { Stage3D, type Shown, type Tag } from './plateau/Stage3D';
 import type { Show, Wall } from './types';
 
 /** Quelqu'un, ou une place libre. */
-export interface Sit { id: string; host?: boolean; remote?: boolean; cam?: string; empty?: boolean }
+export interface Sit { id: string; /** Sa place, à partir de 1. */ seat?: number; host?: boolean; remote?: boolean; cam?: string; empty?: boolean }
 
+/** Les places où personne n'est assis : `#3`, la troisième. */
+export const emptySits = (l: Sit[], set: StudioSet): Sit[] => {
+  const all = set.set.table.places.map((_, i) => i + 1).filter((k) => !l.some((p) => !p.remote && p.seat === k));
+  // Un invité à distance en prend une.
+  return all.slice(0, Math.max(0, set.set.table.places.length - l.length)).map((k) => ({ id: `#${k}`, seat: k, empty: true }));
+};
 /** Les personnes et les places libres ; `more` : jusqu'à remplir la table. */
-export function sitsOf(s: Show, set: StudioSet, more = false): Sit[] {
-  const free = Math.max(s.free.length, more ? set.set.table.places.length - s.people.length : 0);
-  return [...s.people, ...Array.from({ length: Math.max(0, free) }, (_, i) => ({ id: `#${i}`, cam: s.free[i]?.cam, empty: true }))];
-}
+export const sitsOf = (s: Show, set: StudioSet, more = false): Sit[] => [...s.people, ...emptySits(s.people, set).filter((e) => more || s.free.some((f) => f.seat === e.seat))];
 
-/** Chacun à sa place : qui mène à la sienne, les autres dans l'ordre des caméras, pour que personne ne change de chaise
- *  quand quelqu'un s'en va. Rien n'est deviné d'une personne : seule la couleur de son haut la distingue. */
+/** Chacun à sa place ; ceux qui n'en ont pas (à distance) prennent les autres. Rien n'est deviné d'une personne : seule la couleur de son haut la distingue. */
 export function seatsOf(set: StudioSet, l: Sit[]): Seat[] {
-  const { places, host } = set.set.table;
-  const cam = (x: Sit) => (set.cameras.findIndex((c) => c.id === x.cam) + 999) % 999;
-  const lead = l.find((x) => x.host);
-  const rest = l.filter((x) => x !== lead).sort((a, b) => cam(a) - cam(b));
+  const { places } = set.set.table;
   const at = l.length > places.length ? spread(l.length) : places;
-  const first = Math.min(host, at.length - 1);
-  const free = at.filter((_, i) => !lead || i !== first);
-  const color = (x: Sit) => l.indexOf(x);
-  const one = (x: Sit, a: number): Seat => ({ id: x.id, at: a, look: [color(x), color(x) % 3, 1, 0], remote: x.remote, empty: x.empty });
-  return [...(lead ? [one(lead, at[first])] : []), ...rest.map((x, i) => one(x, free[i]))];
+  const mine = new Map(l.filter((x) => !x.remote && x.seat && x.seat <= at.length).map((x) => [x.seat! - 1, x]));
+  const free = at.map((_, i) => i).filter((i) => !mine.has(i));
+  const where = (x: Sit) => (x.seat && mine.get(x.seat - 1) === x ? x.seat - 1 : free.shift()!);
+  return l.map((x, i): Seat => ({ id: x.id, at: at[where(x)], look: [i, i % 3, 1, 0], remote: x.remote, empty: x.empty }));
 }
 
 /** Qui cadre chaque caméra : personne pour un plan de plusieurs. */
@@ -74,7 +72,7 @@ export function Room({ set, sits, looks, walls, state, view, tags = [], names, o
   c?: string;
   url?: (file: string) => string;
 }) {
-  const key = JSON.stringify([set, sits.map((x) => [x.id, x.host, x.remote, x.cam, x.empty])]);
+  const key = JSON.stringify([set, sits.map((x) => [x.id, x.seat, x.host, x.remote, x.cam, x.empty])]);
   const [model, seats] = useMemo(() => {
     const seats = seatsOf(set, sits);
     return [modelOf(set, seats, aims(sits), url), seats] as const;

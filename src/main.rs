@@ -121,7 +121,7 @@ pub struct App {
     /// Ce qu'a dit chaque micro (l'entrée, le canal).
     pub ears: Mutex<HashMap<(String, u8), guide::Tape>>,
     /// Les émissions du jour dans Newsroom.
-    pub day: RwLock<HashMap<String, day::Slot>>,
+    pub day: RwLock<day::Day>,
     /// Ce qui n'a pas marché, pour les pages : quand, quoi.
     pub told: Mutex<VecDeque<(i64, String)>>,
     /// Ses Stream Deck, par commande.
@@ -129,7 +129,7 @@ pub struct App {
     /// Son mélangeur, ses enregistreurs.
     pub desk: gear::Desk,
     pub recorders: Mutex<HashMap<String, Arc<gear::Desk>>>,
-    /// L'ordinateur, le média : ce qui remplace le plateau un moment.
+    /// Une autre source, un média : ce qui remplace le plateau un moment.
     pub insert: insert::Insert,
     /// Ses écrans de plateau.
     pub walls: walls::Walls,
@@ -147,6 +147,8 @@ pub struct App {
     pub active: AtomicI64,
     /// La dernière fois que l'écran de contrôle a demandé quelque chose (ms).
     pub watched: AtomicI64,
+    /// La dernière fois qu'une page a demandé son état (ms).
+    pub held: AtomicI64,
     /// Le studio n'est plus dans le Core : ses fils s'arrêtent.
     gone: AtomicBool,
 }
@@ -193,6 +195,7 @@ impl App {
             power: Default::default(),
             active: AtomicI64::new(now_ms()),
             watched: Default::default(),
+            held: Default::default(),
             gone: Default::default(),
             data_dir,
         }
@@ -236,7 +239,13 @@ impl App {
     /// Les caméras de l'émission.
     pub fn cams(&self, s: &model::Show) -> Vec<String> {
         let has = |id: &str| self.feeds.get(id).is_some_and(|f| f.source.video.is_some());
-        self.config().cams(s, has).map(str::to_string).collect()
+        self.config().cams(&self.studio(), s, has).map(str::to_string).collect()
+    }
+
+    /// La caméra qui montre cette personne : la sienne, sinon le plan large.
+    pub fn shows(&self, s: &model::Show, p: &model::Person) -> String {
+        let wide = || self.cams(s).into_iter().find(|c| !s.people.iter().any(|x| x.cam == *c));
+        Some(p.cam.clone()).filter(|c| !c.is_empty()).or_else(wide).unwrap_or_default()
     }
 
     /// Studio vient de repartir alors qu'un tournage était en cours : la régie doit le savoir.

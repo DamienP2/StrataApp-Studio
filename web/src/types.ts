@@ -4,7 +4,7 @@ export type Right = `studio.${'power' | 'computer' | 'jingle' | 'screens' | 'gue
 export interface Me { user: { id: string; name: string; display: string; admin: boolean }; rights: Right[]; airs: boolean; version: string; cockpit: string | null; studio: string; studios: Studio[]; own: boolean }
 /** Un studio réglé dans le Core. */
 export interface Studio { id: string; number: number; name: string }
-export interface Input { id: string; name: string; video: boolean; audio: boolean; ok: boolean; app: string | null; /** Motorisée, et elle répond. */ moves: boolean; /** L'ordinateur, ou un retour du mélangeur : jamais une caméra. */ extra: boolean }
+export interface Input { id: string; name: string; video: boolean; audio: boolean; ok: boolean; app: string | null; /** Motorisée, et elle répond. */ moves: boolean; /** `source` : un ordinateur, un lecteur… ; `return` : un retour du mélangeur. */ kind: 'camera' | 'call' | 'dress' | 'return' | 'source'; /** La caméra sait suivre quelqu'un seule. */ follows: boolean; /** Sa réponse ; null : rien de demandé, ou pas encore de réponse. */ follow: boolean | null }
 export type Kind = 'jingle' | 'in' | 'off' | 'back' | 'image';
 /** Un média : une vidéo, un son, une image (`still`). */
 export interface Jingle { id: string; name: string; ms: number; video: boolean; still: boolean; kind: Kind }
@@ -17,11 +17,16 @@ export interface Guest { id: string; name: string; show: string; cam: boolean; m
 export interface Row { id: string; name: string; state: 'wait' | 'ok' | 'warn'; text: string }
 /** Le studio allumé ou au repos ; `offAt` : il va s'éteindre seul. */
 export interface Power { mode: 'off' | 'starting' | 'on' | 'ending'; rows: Row[]; offAt: number | null }
-export interface Person { id: string; name: string; role: string; host: boolean; remote: boolean; cam: string; mic: string; channel: number; frame?: string; invite: string }
-export interface Place { cam: string; mic: string; channel: number; frame?: string }
+export interface Person { id: string; name: string; role: string; host: boolean; remote: boolean; cam: string; mic: string; channel: number; frame?: string; invite: string; /** La caméra suit la personne seule. */ auto?: boolean; size?: Size | ''; /** Sa place à table, à partir de 1 ; 0 : aucune. */ seat?: number }
+/** Serré, poitrine, taille. */
+export type Size = 'tight' | 'mid' | 'loose';
+export type How = 'full' | 'side';
+/** Une émission du jour dans Newsroom ; `show` : la même dans Studio. */
+export interface Plan { id: string; name: string; show: string; start: number; end: number; people: { name: string; role: string; host: boolean }[]; order: string[] }
+export interface Place { cam: string; mic: string; channel: number; frame?: string; auto?: boolean; size?: Size | ''; seat?: number }
 export interface Dress { input: string; on: boolean; names: boolean; item: string }
 export type Pace = 'calm' | 'normal' | 'fast';
-export interface Show { id: string; name: string; last: number; people: Person[]; free: Place[]; quick: boolean; minutes: number; copy: { server: string; dir: string; all: boolean }; off: string[]; rare: string[]; computer: 'full' | 'side' | ''; jingles: Jingle[]; screens: Record<string, string>; lights: string; sound: string; pace: Pace; manual: boolean; record: string[]; send: string[]; dress: Dress }
+export interface Show { id: string; name: string; last: number; people: Person[]; free: Place[]; quick: boolean; minutes: number; copy: { server: string; dir: string; all: boolean }; off: string[]; rare: string[]; /** Ses autres sources, et comment elles se montrent. */ sources: Record<string, How>; jingles: Jingle[]; screens: Record<string, string>; lights: string; sound: string; pace: Pace; manual: boolean; record: string[]; send: string[]; dress: Dress }
 export interface Output { id: string; name: string; channel: string; kind: string; cast: boolean; enabled: boolean; on: boolean; status: unknown }
 export interface Choice { id: string; name: string; summary?: string }
 export interface State {
@@ -29,17 +34,18 @@ export interface State {
   mixer: { kind: 'vmix' | 'atem'; name: string; online: boolean; error: string } | null;
   /** La réalisation a la main ; `next` : ce qu'elle prépare. */
   lead: { at: number; on: string; next: string | null } | null;
-  insert: { doc: '' | 'full' | 'side'; jingle: Playing | null };
+  insert: { doc: '' | How; source: string; jingle: Playing | null };
   walls: Wall[];
   /** Son plateau, et ce que donnent les projecteurs dans chaque ambiance. */
   set: StudioSet;
   looks: Record<string, LookDoc[]>;
-  computer: { input: string; ok: boolean; linked: boolean } | null;
   lights: { on: string; error: string | null; scenes: Choice[] } | null;
   guests: { linked: number; list: Guest[] };
   decks: { id: string; name: string; online: boolean; recording: boolean | null; error: string }[];
   store: { name: string; dir: string } | null;
   inputs: Input[];
+  /** Les places à table. */
+  seats: number;
   shows: { id: string; name: string; last: number; minutes: number; quick: boolean; people: string[]; cam: string | null }[];
   show: Show | null;
   cams: string[] | null;
@@ -53,7 +59,7 @@ export interface State {
   told: [number, string][];
   guide: { who: string; tests: Record<string, { state: Tried; other: string }>; count: { at: number; live: boolean } | null; redo: Redo | null; hold: boolean; ended: number };
   next: string | null;
-  day: Record<string, { start: number; end: number; people: { name: string; role: string }[] }>;
+  day: Plan[];
   known: { name: string; role: string; at: number }[];
   casts: string[] | null;
   review: { id: string; name: string; show: string; at: number; end: number; ready: boolean; state: '' | 'busy' | 'ok' | 'error'; error: string; progress: number | null }[];

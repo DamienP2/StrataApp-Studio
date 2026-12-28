@@ -1,4 +1,4 @@
-// Cadrer une caméra motorisée pendant l'essai : le rond suit le doigt, la caméra va d'autant plus vite qu'il
+// Cadrer une caméra motorisée : le rond suit le doigt, la caméra va d'autant plus vite qu'il
 // s'éloigne ; à côté, plus serré et plus large. Tant que le doigt est posé, l'ordre est redit.
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Minus, Plus } from 'lucide-react';
@@ -6,12 +6,13 @@ import { api, report } from '../api';
 
 const FAR = 48;
 
-export function Aim() {
+/** `who` : la personne que cadre la caméra ; vide : le plan large. */
+export function Aim({ who, cam }: { who: string; cam: string }) {
   const [p, setP] = useState<[number, number] | null>(null);
   const [zoom, setZoom] = useState(0);
   const want = useRef({ x: 0, y: 0, zoom: 0 });
   const beat = useRef(0);
-  const send = () => void api('POST', '/api/guide/frame', want.current).catch((e) => (stop(), report(e)));
+  const send = () => void api('POST', '/api/guide/frame', { who, cam, ...want.current }).catch((e) => (stop(), report(e)));
   const stop = () => (clearInterval(beat.current), (beat.current = 0));
   const go = (v: Partial<typeof want.current>) => {
     const had = want.current;

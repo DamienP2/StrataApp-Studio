@@ -6,7 +6,7 @@ import { api, report } from '../api';
 import type { Show } from '../types';
 import { MediaPanel, playing, remains, useBeat } from '../Media';
 import { Room, label, overScreens, sitsOf } from '../Room';
-import { Mood, post } from '../bits';
+import { Mood, post, short } from '../bits';
 import { useNow } from '../util';
 import { Far, enter, waits, type Trip } from './Journey';
 import { Av, B, Eye, Voice, again, mmss, useWide } from './parts';
@@ -33,10 +33,11 @@ export function Shoot({ w, s, can, airs, end }: Trip & { s: Show }) {
   const [kept, setKept] = useState(false);
   const [asked, setAsked] = useState(false);
   const { redo, hold } = w.guide;
-  const long = Math.max(1, s.minutes) * 60000;
+  // Sans durée prévue : le temps écoulé.
+  const long = s.minutes * 60000;
   const at = Math.max(0, t - r.zero);
   const left = long - at;
-  const pos = (ms: number) => `${Math.min(100, (ms / Math.max(long, at)) * 100)}%`;
+  const pos = (ms: number) => `${Math.min(100, (ms / Math.max(long, at, 1)) * 100)}%`;
   const send = (m: string, p: string, b?: unknown) => api(m, p, b).catch(report);
   const good = () => void api('POST', '/api/guide/mark', { kind: 'good' }).then(() => (setKept(true), setTimeout(() => setKept(false), 1600)), report);
   const again1 = () => (setAsked(true), void send('POST', '/api/guide/mark', { kind: 'redo' }).finally(() => setAsked(false)));
@@ -52,8 +53,10 @@ export function Shoot({ w, s, can, airs, end }: Trip & { s: Show }) {
   // Une reprise ou l'image d'attente passe devant tout.
   const busy = !!redo || hold;
   const panel = busy ? '' : open;
-  const pc = w.computer?.linked ? w.computer : null;
-  const show = (how: string) => post('/api/computer', { how });
+  const more1 = w.inputs.filter((i) => s.sources[i.id]);
+  const [src, setSrc] = useState('');
+  const pc = more1.find((i) => i.id === (doc ? w.insert.source : src)) ?? more1[0];
+  const show = (how: string) => post('/api/source', { id: pc.id, how });
   const calls = w.guests.list;
   const waiting = calls.filter((g) => !g.person).length;
   const scenes = w.lights?.scenes ?? [];
@@ -69,17 +72,17 @@ export function Shoot({ w, s, can, airs, end }: Trip & { s: Show }) {
       {redo ? <div className="redo"><span className="over"><RotateCcw size={17} />{title}</span><blockquote className={redo.text === null ? 'wait' : ''}>{text}</blockquote>{can('studio.redo') && <B c="glass" onClick={() => void send('DELETE', '/api/guide/redo')}><Undo2 size={17} />Annuler</B>}</div>
         : hold ? <div className="redo"><span className="over"><ImageIcon size={17} />Image d’attente à l’antenne</span><blockquote>Le public ne vous voit pas et ne vous entend pas</blockquote></div>
         : <>
-          {panel === 'pc' && pc && <div className="mid"><Eye id={doc ? 'clean' : pc.input} ok={!!doc || pc.ok} big c="doc" />{!pc.ok && !doc && <p className="mute">L’ordinateur n’envoie pas d’image</p>}<div className="seg"><button type="button" className={doc === 'full' ? 'on' : ''} disabled={!airs || !can('studio.computer') || !pc.ok} onClick={() => show('full')}><Maximize size={16} />En grand</button><button type="button" className={doc === 'side' ? 'on' : ''} disabled={!airs || !can('studio.computer') || !pc.ok} onClick={() => show('side')}><Columns2 size={16} />À côté</button><button type="button" disabled={!airs || !can('studio.computer') || !doc} onClick={() => show('')}><X size={16} />Retirer</button></div></div>}
+          {panel === 'pc' && pc && <div className="mid">{more1.length > 1 && !doc && <div className="srcs">{more1.map((i) => <button key={i.id} type="button" className={i === pc ? 'on' : ''} onClick={() => setSrc(i.id)}>{short(w, i)}</button>)}</div>}<Eye id={doc ? 'clean' : pc.id} ok={!!doc || pc.ok} big c="doc" />{!pc.ok && !doc && <p className="mute">{short(w, pc)} n’envoie pas d’image</p>}<div className="seg"><button type="button" className={doc === 'full' ? 'on' : ''} disabled={!airs || !can('studio.computer') || !pc.ok} onClick={() => show('full')}><Maximize size={16} />En grand</button><button type="button" className={doc === 'side' ? 'on' : ''} disabled={!airs || !can('studio.computer') || !pc.ok} onClick={() => show('side')}><Columns2 size={16} />À côté</button><button type="button" disabled={!airs || !can('studio.computer') || !doc} onClick={() => show('')}><X size={16} />Retirer</button></div></div>}
           {panel === 'media' && <MediaPanel w={w} s={s} can={can} airs={airs} to={dest} setTo={setTo} close={() => setOpen('')} />}
           {panel === 'guest' && <div className="sheet"><header><b>À distance</b><button type="button" className="ic" aria-label="Fermer" onClick={() => setOpen('')}><X size={18} /></button></header>{calls.map((g) => <div key={g.id} className="gst"><Far w={w} g={g} /><span><b>{g.name}</b><small className={g.person ? 'air' : ''}>{waits(g)}</small></span>{airs && can('studio.guests') && (g.person ? <B c="soft sm" onClick={() => enter(g, false)}><PhoneOff size={16} />Faire sortir</B> : <B c="main sm" off={!w.guests.linked} onClick={() => enter(g, true)}><Phone size={16} />Faire entrer</B>)}</div>)}{!calls.length && <p className="mute">Personne</p>}</div>}
           {panel === 'light' && <div className="sheet"><header><b>Lumières</b><button type="button" className="ic" aria-label="Fermer" onClick={() => setOpen('')}><X size={18} /></button></header>{scenes.map((x, i) => <button key={x.id} type="button" className={`gst${w.lights!.on === x.id ? ' on' : ''}`} disabled={!airs || !can('studio.lights')} onClick={() => post('/api/lights', { id: x.id })}><Mood i={i} s={38} /><span><b>{x.name}</b></span>{w.lights!.on === x.id && <Check size={18} />}</button>)}</div>}
           {panel !== 'guest' && panel !== 'light' && panel !== 'media' && <div className={`voices${off ? ' cutm' : ''}`}>{s.people.map((p) => <div key={p.id} className={!off && voices.includes(p.id) ? 'on' : ''}><Av n={p.name} s={38} />{off ? <MicOff size={18} /> : <Voice id={p.id} />}</div>)}</div>}
         </>}
       <div className="deck">
-        <div className="time"><div><small>{left >= 0 ? 'Temps restant' : 'Dépassement'}</small><strong className={left < 0 ? 'late' : ''}>{mmss(Math.abs(left))}</strong></div>
-          <div className="line"><i style={{ width: pos(at) }} />{r.marks.map((m, i) => <em key={i} className={m.kind === 'good' ? '' : 'r'} style={{ left: pos(m.from) }} />)}<span style={{ left: pos(at) }} /></div><small className="tot">{mmss(long)}</small></div>
+        <div className="time"><div><small>{!long ? 'Temps écoulé' : left >= 0 ? 'Temps restant' : 'Dépassement'}</small><strong className={long && left < 0 ? 'late' : ''}>{mmss(long ? Math.abs(left) : at)}</strong></div>
+          <div className="line"><i style={{ width: pos(at) }} />{r.marks.map((m, i) => <em key={i} className={m.kind === 'good' ? '' : 'r'} style={{ left: pos(m.from) }} />)}<span style={{ left: pos(at) }} /></div>{long > 0 && <small className="tot">{mmss(long)}</small>}</div>
         <div className={`keys${more ? ' k7' : ''}`}>
-          {pc && <button type="button" className={`sm1${doc || panel === 'pc' ? ' kept' : ''}`} disabled={busy} onClick={flip('pc')}><span><Monitor size={22} strokeWidth={1.7} /></span>Ordinateur</button>}
+          {pc && <button type="button" className={`sm1${doc || panel === 'pc' ? ' kept' : ''}`} disabled={busy} onClick={flip('pc')}><span><Monitor size={22} strokeWidth={1.7} /></span>{more1.length > 1 ? 'Sources' : short(w, pc)}</button>}
           {media && <button type="button" className={`sm1${run || panel === 'media' ? ' kept' : ''}`} disabled={busy} onClick={flip('media')}><span><Film size={22} strokeWidth={1.7} /></span>{run ? (run.still || run.repeat ? run.name : remains(run)) : 'Médias'}</button>}
           <button type="button" className={kept ? 'kept' : ''} disabled={!can('studio.redo') || !!redo || hold || kept || !r.guided} onClick={good}><span>{kept ? <Check size={25} /> : <Sparkles size={25} strokeWidth={1.6} />}</span>{kept ? 'Gardé' : 'Bon moment'}</button>
           {r.live ? <button type="button" className="big" disabled={!can('studio.hold') || !airs} onClick={() => void send('POST', '/api/guide/hold', { on: !hold })}><span className={hold ? 'back' : ''}><ImageIcon size={30} strokeWidth={1.6} /></span>{hold ? 'Revenir à l’antenne' : 'Image d’attente'}</button>

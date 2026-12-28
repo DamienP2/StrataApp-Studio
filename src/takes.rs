@@ -292,8 +292,8 @@ fn wants(app: &App, s: &Show, guided: bool) -> Vec<Want> {
         });
     }
     if on("cams") {
-        let pc = crate::insert::computer(app).filter(|id| app.air.lock().unwrap().signal.contains(id));
-        for id in app.cams(s).into_iter().chain(pc) {
+        let more = crate::insert::sources(app, s).into_iter().map(|x| x.0);
+        for id in app.cams(s).into_iter().chain(more) {
             let Some(i) = c.input(&id) else { continue };
             let flows = app.feeds.get(&id).map(|f| f.source.audio.clone()).filter(|a| !a.is_empty());
             // Une caméra sans son garde celui de l'émission : de quoi la caler au montage.
@@ -518,7 +518,7 @@ pub fn stop(app: &App) -> Result<(), String> {
     devices(app, |_| Order::Stop);
     app.insert.stop();
     app.walls.clear();
-    app.insert.show(crate::insert::Doc::Off);
+    app.insert.hide();
     let end = now_ms();
     app.out.hold(false);
     {
@@ -631,9 +631,9 @@ pub fn shot(app: &App, cam: &str, now: i64) {
     let Some(r) = r.as_mut() else { return };
     let what = match app.insert.doc() {
         _ if app.insert.film() || app.out.holds() => String::new(),
-        Doc::Off => cam.into(),
-        Doc::Full => crate::insert::computer(app).unwrap_or_default(),
-        Doc::Side => String::new(),
+        (Doc::Off, _) => cam.into(),
+        (Doc::Full, id) => id,
+        (Doc::Side, _) => String::new(),
     };
     if r.cuts.last().is_none_or(|c| c.1 != what) {
         r.cuts.push((now - r.zero, what));

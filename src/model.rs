@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
+use crate::rig::{self, Studio};
+
 /// Une source du Core reliée dans le Routage.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -29,13 +31,32 @@ pub struct Person {
     pub channel: u8,
     /// Le cadre de sa caméra motorisée ([`crate::ptz`]).
     pub frame: String,
+    /// La caméra le suit seule, en gros plan de cette taille (`tight`, `mid`, `loose`).
+    pub auto: bool,
+    pub size: String,
+    /// Sa place à table (à partir de 1 ; 0 : il est à distance).
+    pub seat: u8,
     /// Son invitation dans Call.
     pub invite: String,
 }
 
 impl Person {
     fn place(&self) -> Place {
-        Place { cam: self.cam.clone(), mic: self.mic.clone(), channel: self.channel, frame: self.frame.clone() }
+        Place {
+            cam: self.cam.clone(),
+            mic: self.mic.clone(),
+            channel: self.channel,
+            frame: self.frame.clone(),
+            auto: self.auto,
+            size: self.size.clone(),
+            seat: self.seat,
+        }
+    }
+
+    /// Il s'assoit là.
+    fn sit(&mut self, p: Place) {
+        (self.cam, self.mic, self.channel, self.seat) = (p.cam, p.mic, p.channel, p.seat);
+        (self.frame, self.auto, self.size) = (p.frame, p.auto, p.size);
     }
 
     pub fn first(&self) -> &str {
@@ -63,8 +84,11 @@ pub struct Place {
     pub cam: String,
     pub mic: String,
     pub channel: u8,
-    /// Le cadre de sa caméra motorisée ([`crate::ptz`]).
+    /// Le cadre de sa caméra motorisée ([`crate::ptz`]), et si elle suit seule la personne.
     pub frame: String,
+    pub auto: bool,
+    pub size: String,
+    pub seat: u8,
 }
 
 /// Où vont les fichiers d'une émission validée (serveur vide : nulle part).
@@ -171,7 +195,11 @@ pub struct Show {
     pub manual: bool,
     /// Les caméras que la réalisation ne prend que de temps en temps (`off` : jamais).
     pub rare: Vec<String>,
-    /// L'ordinateur : `full` (en grand) ou `side` (à côté de la personne).
+    /// Les autres sources du studio dont elle se sert (un ordinateur, un lecteur) : `full` (en grand) ou `side` (à côté
+    /// de la personne).
+    pub sources: BTreeMap<String, String>,
+    /// Avant les sources : comment se montrait l'ordinateur.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub computer: String,
     pub jingles: Vec<Jingle>,
     /// Ce que montre chaque écran du plateau au repos : un de ses médias, ou `black` (sans rien : son premier fond).
@@ -201,7 +229,8 @@ impl Default for Show {
             pace: "normal".into(),
             manual: false,
             rare: vec![],
-            computer: "full".into(),
+            sources: BTreeMap::new(),
+            computer: String::new(),
             jingles: vec![],
             screens: BTreeMap::new(),
             lights: String::new(),
@@ -226,12 +255,65 @@ pub struct Config {
     pub audio: String,
     /// Ceux qui sont déjà venus, les derniers d'abord.
     pub known: Vec<Known>,
-    /// Le code de l'écran de contrôle (`/e/<code>`).
+    /// Le code de l'écran de contrôle (`/ecran/<studio>-<code>`), et celui d'avant (`/e/<code>`), bon jusqu'au suivant.
+    pub door: String,
     pub screen: String,
     /// Le studio est allumé depuis (ms ; 0 : au repos).
     pub lit: i64,
     /// L'ambiance lumière en cours, pour la reprendre si Studio repart.
     pub scene: String,
+}
+
+impl Show {
+    /// Chacun a sa place à table. Ce qui n'en a pas : qui mène va à la sienne, les autres suivent l'ordre des caméras.
+    pub fn sit(&mut self, st: &Studio) {
+        let here = self.people.iter().filter(|p| !p.remote).count() + self.free.len();
+        let mut taken = vec![false; here.max(st.seats()) + 1];
+        taken[0] = true;
+        let mut keep = |seat: &mut u8| match taken.get_mut(usize::from(*seat)) {
+            Some(t) if !*t => *t = true,
+            _ => *seat = 0,
+        };
+        for p in &mut self.people {
+            if p.remote {
+                p.seat = 0;
+            } else {
+                keep(&mut p.seat);
+            }
+        }
+        self.free.iter_mut().for_each(|f| keep(&mut f.seat));
+        let lead = (usize::from(st.set.table.host) + 1).min(st.seats());
+        if let Some(p) = self.people.iter_mut().find(|p| p.host && !p.remote && p.seat == 0 && !taken[lead]) {
+            p.seat = lead as u8;
+            taken[lead] = true;
+        }
+        let at = |cam: &str| st.cameras.iter().position(|c| c.id == cam).unwrap_or(usize::MAX);
+        let people = self.people.iter_mut().filter(|p| !p.remote).map(|p| (at(&p.cam), &mut p.seat));
+        let mut l: Vec<_> = people.chain(self.free.iter_mut().map(|f| (at(&f.cam), &mut f.seat))).collect();
+        l.retain(|x| *x.1 == 0);
+        l.sort_by_key(|x| x.0);
+        for ((_, seat), i) in l.into_iter().zip((1..taken.len()).filter(|i| !taken[*i])) {
+            *seat = i as u8;
+        }
+        for p in self.people.iter_mut().filter(|p| !p.remote && unnamed(&p.name)) {
+            p.name = format!("Place {}", p.seat);
+        }
+    }
+}
+
+/// Une émission demandée par le parcours : ce qu'on en sait, d'une liste du jour ou de la personne qui la crée.
+#[derive(Clone, Debug, Default)]
+pub struct Wish {
+    /// Celle déjà commencée ; vide : une nouvelle.
+    pub id: String,
+    pub name: String,
+    pub people: usize,
+    pub minutes: u32,
+    /// Elle est au programme du jour : elle se garde sous son nom.
+    pub planned: bool,
+    /// Qui vient : le nom, la fonction, si c'est qui mène.
+    pub guests: Vec<(String, String, bool)>,
+    pub sources: BTreeMap<String, String>,
 }
 
 impl Config {
@@ -268,6 +350,9 @@ impl Config {
             mic: p.mic,
             channel: p.channel,
             frame: p.frame,
+            auto: p.auto,
+            size: p.size,
+            seat: p.seat,
             ..Person::default()
         };
         s.people = l.into_iter().enumerate().map(who).collect();
@@ -276,6 +361,127 @@ impl Config {
         self.shows.retain(|x| !x.quick);
         self.show = s.id.clone();
         self.shows.push(s);
+    }
+
+    /// La caméra et le micro de cette place, la dernière fois.
+    fn habit(&self, st: &Studio, seat: u8) -> Place {
+        let mut l: Vec<&Show> = self.shows.iter().collect();
+        l.sort_by_key(|s| (s.id != self.show, -s.last));
+        let all = l.iter().flat_map(|s| {
+            let sat = s.people.iter().filter(|p| !p.remote && p.seat == seat).map(Person::place);
+            sat.chain(s.free.iter().filter(|f| f.seat == seat).cloned())
+        });
+        let mut p = Place { seat, ..Place::default() };
+        for h in all {
+            if p.cam.is_empty() && st.camera(&h.cam).is_some() {
+                (p.cam, p.frame, p.auto, p.size) = (h.cam, h.frame, h.auto, h.size);
+            }
+            if p.mic.is_empty() && self.input(&h.mic).is_some() {
+                (p.mic, p.channel) = (h.mic, h.channel);
+            }
+        }
+        p
+    }
+
+    /// Le parcours commence (ou corrige) une émission : chacun a une place, son micro d'habitude et une caméra à lui ;
+    /// il en reste une pour le plan large. `sound` : cette caméra a son propre son.
+    pub fn begin(&mut self, st: &Studio, w: Wish, sound: impl Fn(&str) -> bool) -> String {
+        let habits: Vec<Place> = (1..=st.seats() as u8).map(|k| self.habit(st, k)).collect();
+        let named = |s: &Show| w.planned && !s.quick && same(&s.name, &w.name);
+        let had = self.shows.iter().position(|s| !w.id.is_empty() && s.id == w.id);
+        let i = had.or_else(|| self.shows.iter().position(named)).unwrap_or_else(|| {
+            let ready = |s: &&Show| !s.quick;
+            let like = self.current().filter(ready).or(self.shows.iter().filter(ready).max_by_key(|s| s.last));
+            let new = Show {
+                id: crate::new_id(),
+                last: 0,
+                manual: false,
+                quick: !w.planned,
+                people: vec![],
+                free: vec![],
+                sources: BTreeMap::new(),
+                ..like.cloned().unwrap_or_default()
+            };
+            if new.quick {
+                self.shows.retain(|s| !s.quick);
+            }
+            self.shows.push(new);
+            self.shows.len() - 1
+        });
+        let s = &mut self.shows[i];
+        (s.name, s.minutes, s.sources) = (w.name, w.minutes, w.sources);
+        let (away, mut l): (Vec<Person>, Vec<Person>) = s.people.drain(..).partition(|p| p.remote);
+        if had.is_none() && !w.guests.is_empty() {
+            let old = l;
+            l = w
+                .guests
+                .into_iter()
+                .filter(|g| !away.iter().any(|a| same(&a.name, &g.0)))
+                .map(|(name, role, host)| {
+                    let was = old.iter().find(|p| same(&p.name, &name)).cloned();
+                    let role = was.as_ref().map(|p| p.role.clone()).filter(|r| !r.is_empty()).unwrap_or(role);
+                    Person {
+                        name,
+                        role,
+                        host,
+                        ..was.unwrap_or_else(|| Person { id: crate::new_id(), ..Person::default() })
+                    }
+                })
+                .collect();
+        }
+        while l.len() > w.people {
+            let k = l.iter().rposition(|p| unnamed(&p.name)).or(l.iter().rposition(|p| !p.host)).unwrap_or(0);
+            l.remove(k);
+        }
+        l.resize_with(w.people, || Person { id: crate::new_id(), name: "Place 0".into(), ..Person::default() });
+        s.people = l;
+        s.free.clear();
+        let fresh: Vec<String> = s.people.iter().filter(|p| p.seat == 0).map(|p| p.id.clone()).collect();
+        if !s.people.iter().chain(&away).any(|p| p.host) {
+            // Qui est à la place principale, sinon la première personne sans place : elle s'y assoit.
+            let lead = st.set.table.host + 1;
+            let k = [lead, 0].iter().find_map(|n| s.people.iter().position(|p| p.seat == *n)).unwrap_or(0);
+            s.people.iter_mut().skip(k).take(1).for_each(|p| p.host = true);
+        }
+        s.sit(st);
+        let mut used: Vec<String> = s.people.iter().map(|p| p.cam.clone()).filter(|c| !c.is_empty()).collect();
+        for p in s.people.iter_mut().filter(|p| fresh.contains(&p.id)) {
+            let Some(h) = habits.get(usize::from(p.seat).wrapping_sub(1)) else { continue };
+            let old = p.place();
+            p.sit(h.clone());
+            if !old.mic.is_empty() {
+                (p.mic, p.channel) = (old.mic, old.channel);
+            }
+            if !old.cam.is_empty() {
+                (p.cam, p.frame, p.auto, p.size) = (old.cam, old.frame, old.auto, old.size);
+            } else if used.contains(&p.cam) {
+                (p.cam, p.frame, p.auto) = (String::new(), String::new(), false);
+            } else if !p.cam.is_empty() {
+                used.push(p.cam.clone());
+            }
+        }
+        let empty = |h: &&Place| !s.people.iter().any(|p| p.seat == h.seat) && !(h.cam.is_empty() && h.mic.is_empty());
+        let mut free: Vec<Place> = habits.iter().filter(empty).cloned().collect();
+        free.iter_mut().filter(|f| used.contains(&f.cam)).for_each(|f| f.cam.clear());
+        // D'abord celles qui cadrent une chaise vide, puis les autres, sauf la dernière.
+        let idle = |c: &&crate::rig::Camera| !used.contains(&c.id) && !s.off.contains(&c.id);
+        let (chair, wide): (Vec<_>, Vec<_>) =
+            st.cameras.iter().filter(idle).map(|c| c.id.clone()).partition(|c| free.iter().any(|f| f.cam == *c));
+        let spare = (chair.len() + wide.len()).saturating_sub(usize::from(st.cameras.len() > 1));
+        let mut give = chair.into_iter().chain(wide.into_iter().rev()).take(spare);
+        s.people.sort_by_key(|p| (!p.host, p.seat));
+        for p in s.people.iter_mut().filter(|p| p.cam.is_empty()) {
+            let Some(c) = give.next() else { break };
+            free.iter_mut().filter(|f| f.cam == c).for_each(|f| f.cam.clear());
+            (p.cam, p.frame, p.auto) = (c, String::new(), false);
+        }
+        for p in s.people.iter_mut().filter(|p| p.mic.is_empty() && sound(&p.cam)) {
+            p.mic = p.cam.clone();
+        }
+        s.free = free;
+        s.people.extend(away);
+        self.show = s.id.clone();
+        s.id.clone()
     }
 
     /// Ces personnes viennent de tourner.
@@ -287,9 +493,26 @@ impl Config {
         self.known.truncate(300);
     }
 
-    /// Ce qui peut être un plan : ni l'habillage, ni l'ordinateur, ni les retours du mélangeur.
-    pub fn pictures(&self) -> impl Iterator<Item = &Input> + Clone {
-        self.inputs.iter().filter(|i| !i.source.starts_with("plugin/graphics/") && !crate::rig::is_extra(&i.id))
+    /// Ce qu'est une entrée : `camera`, `call` (un invité), `dress` (l'habillage), `return` (un retour du mélangeur), ou
+    /// `source` : le reste, que la réalisation ne prend jamais d'elle-même.
+    pub fn kind(&self, st: &Studio, i: &Input) -> &'static str {
+        if st.camera(&i.id).is_some() {
+            "camera"
+        } else if crate::calls::canal(i).is_some() {
+            "call"
+        } else if i.source.starts_with("plugin/graphics/") {
+            "dress"
+        } else if rig::is_extra(&i.id) {
+            "return"
+        } else {
+            "source"
+        }
+    }
+
+    /// Ce qui peut être un plan : les caméras, les invités, et ce qui cadre déjà quelqu'un.
+    pub fn pictures<'a>(&'a self, st: &'a Studio) -> impl Iterator<Item = &'a Input> + Clone {
+        let faces = |id: &str| self.current().is_some_and(|s| s.people.iter().any(|p| p.cam == id));
+        self.inputs.iter().filter(move |i| ["camera", "call"].contains(&self.kind(st, i)) || faces(&i.id))
     }
 
     pub fn input(&self, id: &str) -> Option<&Input> {
@@ -316,6 +539,16 @@ pub fn load(dir: &Path) -> Config {
         Config::default()
     });
     c.shows.iter_mut().flat_map(|s| &mut s.jingles).for_each(Jingle::settle);
+    // L'ordinateur d'avant est une source comme une autre ; sans rien de relié, il s'en va.
+    let pc = |i: &Input| i.id == "pc" || i.id.ends_with("-pc");
+    c.inputs.retain(|i| !pc(i) || !i.source.is_empty());
+    let pc = c.inputs.iter().find(|i| pc(i)).map(|i| i.id.clone());
+    for s in &mut c.shows {
+        let how = std::mem::take(&mut s.computer);
+        if let Some(id) = pc.clone().filter(|_| !how.is_empty()) {
+            s.sources.insert(id, how);
+        }
+    }
     c
 }
 
@@ -387,6 +620,87 @@ mod tests {
         assert_eq!((c.current().unwrap().people.len(), c.current().unwrap().sound.as_str()), (2, ""));
         c.improvise(&[], Some("z".into()));
         assert_eq!((c.current().unwrap().people.len(), c.current().unwrap().sound.as_str()), (0, "z"));
+    }
+
+    fn studio() -> Studio {
+        let mut s = Studio::home();
+        s.set.table.places = vec![200, 230, 260, 290];
+        s.set.table.host = 1;
+        let cam = |n: &str| crate::rig::Camera { id: n.into(), name: n.into(), ..Default::default() };
+        s.cameras = ["c1", "c2", "c3", "c4"].map(cam).into();
+        s
+    }
+
+    fn seen(s: &Show) -> Vec<String> {
+        s.people.iter().map(|p| format!("{} {} {}{}", p.name, p.seat, p.cam, if p.host { " *" } else { "" })).collect()
+    }
+
+    #[test]
+    fn a_show_starts_from_nothing() {
+        let (st, mut c) = (studio(), Config::default());
+        c.inputs = ["c1", "c2", "c3", "c4", "m"].map(|i| Input { id: i.into(), ..Input::default() }).into();
+        let w = |id: &str, n| Wish { id: id.into(), name: "Essai".into(), people: n, minutes: 0, ..Wish::default() };
+        let id = c.begin(&st, w("", 2), |c| c == "c3");
+        let s = c.current().unwrap();
+        // Celle qui mène à sa place ; une caméra chacun, et le plan large.
+        assert_eq!(seen(s), ["Place 2 2 c4 *", "Place 1 1 c3"]);
+        assert!(s.quick && s.id == id && s.minutes == 0 && s.people[1].mic == "c3");
+        // Elle se corrige : les mêmes personnes restent où elles sont.
+        c.current_mut().unwrap().people[1].name = "Karim".into();
+        assert_eq!(c.begin(&st, w(&id, 4), |_| false), id);
+        let s = c.current().unwrap();
+        assert_eq!(seen(s), ["Place 2 2 c4 *", "Karim 1 c3", "Place 3 3 c2", "Place 4 4 "]);
+        c.begin(&st, w(&id, 2), |_| false);
+        assert_eq!(seen(c.current().unwrap()), ["Place 2 2 c4 *", "Karim 1 c3"]);
+        // La suivante retrouve les places ; elle remplace celle d'avant.
+        c.begin(&st, w("", 1), |_| false);
+        assert_eq!((seen(c.current().unwrap()), c.shows.len()), (vec!["Place 2 2 c4 *".to_string()], 1));
+        assert_eq!(c.current().unwrap().free[0].cam, "c3");
+    }
+
+    #[test]
+    fn a_planned_show_brings_its_people() {
+        let (st, mut c) = (studio(), Config::default());
+        let g = |n: &str, host| (n.to_string(), String::new(), host);
+        let w = Wish {
+            name: "Le Débrief".into(),
+            people: 3,
+            minutes: 26,
+            planned: true,
+            guests: vec![g("Claire", true), g("Karim", false)],
+            ..Wish::default()
+        };
+        let id = c.begin(&st, w.clone(), |_| false);
+        assert_eq!(seen(c.current().unwrap()), ["Claire 2 c4 *", "Karim 1 c3", "Place 3 3 c2"]);
+        // Le lendemain, sous le même nom : la même émission, avec les personnes du jour.
+        c.current_mut().unwrap().people[1].role = "Économiste".into();
+        assert_eq!(
+            c.begin(&st, Wish { people: 2, guests: vec![g("Zoé", true), g("karim", false)], ..w }, |_| false),
+            id
+        );
+        let s = c.current().unwrap();
+        assert_eq!(
+            (seen(s), s.people[1].role.as_str()),
+            (vec!["Zoé 2 c4 *".into(), "karim 1 c3".into()], "Économiste")
+        );
+        assert!(c.shows.len() == 1 && !s.quick);
+    }
+
+    #[test]
+    fn the_computer_of_before_is_a_source() {
+        let d = std::env::temp_dir().join(format!("studio-{}", crate::new_id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let of = |source: &str| {
+            format!(r#"{{"inputs":[{{"id":"s-1-pc","source":"{source}"}}],"shows":[{{"id":"a","computer":"side"}}]}}"#)
+        };
+        std::fs::write(path(&d), of("ndi/x")).unwrap();
+        let c = load(&d);
+        assert_eq!(c.shows[0].sources.get("s-1-pc").map(String::as_str), Some("side"));
+        assert_eq!(c.kind(&studio(), &c.inputs[0]), "source");
+        std::fs::write(path(&d), of("")).unwrap();
+        let c = load(&d);
+        assert!(c.inputs.is_empty() && c.shows[0].sources.is_empty() && c.shows[0].computer.is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

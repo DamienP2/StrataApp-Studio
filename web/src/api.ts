@@ -4,8 +4,9 @@ import { toast } from '@strata/ui';
 import type { State } from './types';
 import { setClock } from './util';
 
-/** Le studio de la page : celui de son adresse (`/s/<studio>`), sinon celui que donne le serveur (son poste). */
-let room = location.pathname.match(/^\/s\/([\w-]+)\/?/)?.[1] ?? '';
+/** Le studio de la page : celui de son adresse (`/studio/<nom>`), sinon celui que donne le serveur (son poste). */
+const named = location.pathname.match(/^\/studio\/([\w-]+)\/?$/)?.[1];
+let room = named ? `~${named}` : (location.pathname.match(/^\/s\/([\w-]+)\/?/)?.[1] ?? '');
 export const setRoom = (id: string) => void (room ||= id);
 /** L'adresse d'une demande, dans ce studio. */
 export const here = (path: string) => (room ? `/s/${room}${path}` : path);
@@ -94,14 +95,14 @@ const FR: Record<string, string> = {
   'the recording is not closed yet': 'L’enregistrement se ferme, encore un instant',
   'the recording cannot be read': 'L’enregistrement ne se lit pas',
   'the show is already being made': 'L’émission est en cours de fabrication',
-  'nothing is left of the show': 'Il ne reste rien de l’émission : remets un passage',
+  'nothing is left of the show': 'Il ne reste rien de l’émission : remettez un passage',
   'the film could not be made': 'La fabrication a échoué',
-  'this is not a PNG or a JPEG picture': 'Choisis une image PNG ou JPEG',
-  'this studio has no computer': 'Ce studio n’a pas d’ordinateur',
-  'the computer has no picture': 'L’ordinateur n’a pas d’image',
+  'this is not a PNG or a JPEG picture': 'Choisissez une image PNG ou JPEG',
+  'this source is not in the show': 'Cette source n’est pas dans l’émission',
+  'this source has no picture': 'Cette source n’a pas d’image',
   'no lights are set': 'Aucune ambiance réglée dans ce studio',
   'a media lasts ten minutes at most': 'Dix minutes au plus pour un média',
-  'this is not a video, a sound or a picture': 'Choisis une vidéo, un son ou une image',
+  'this is not a video, a sound or a picture': 'Choisissez une vidéo, un son ou une image',
   'this media has no picture': 'Un son seul ne va qu’à l’antenne',
   'this media has no file': 'Ce média n’a pas de fichier',
   'the plugin of this media does not answer': 'L’application qui garde ce média ne répond pas',

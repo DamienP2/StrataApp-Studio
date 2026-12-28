@@ -16,7 +16,9 @@ use crate::{
     guide, insert,
     lead::Taken,
     model::{Config, Show},
-    now_ms, takes,
+    now_ms,
+    rig::Studio,
+    takes,
     voice::{mono, rms, Ear, Voices, BLOCK},
     ApiResult, App,
 };
@@ -68,7 +70,7 @@ pub fn cut(app: &App, cam: &str) -> Result<(), String> {
         return Err("this camera has no picture".into());
     }
     if !cam.is_empty() {
-        app.insert.show(insert::Doc::Off);
+        app.insert.hide();
     }
     app.asks.lock().unwrap().push(if cam.is_empty() { Ask::Next } else { Ask::Cut(cam.into()) });
     Ok(())
@@ -86,8 +88,13 @@ pub fn auto(app: &App) -> ApiResult<()> {
 
 impl Config {
     /// Les caméras de l'émission : ce qui a une image, sauf l'habillage et ce qu'on a écarté.
-    pub fn cams<'a>(&'a self, s: &'a Show, video: impl Fn(&str) -> bool + 'a) -> impl Iterator<Item = &'a str> {
-        let ids = self.pictures().map(|i| i.id.as_str());
+    pub fn cams<'a>(
+        &'a self,
+        st: &'a Studio,
+        s: &'a Show,
+        video: impl Fn(&str) -> bool + 'a,
+    ) -> impl Iterator<Item = &'a str> {
+        let ids = self.pictures(st).map(|i| i.id.as_str());
         // Une caméra qui ne cadre qu'une place libre ne montre qu'une chaise.
         let chair = |id: &str| s.free.iter().any(|f| f.cam == id) && !s.people.iter().any(|p| p.cam == id);
         // Un canal de Call où personne n'est entré n'a rien à montrer.
@@ -119,7 +126,7 @@ fn mics(s: &Show) -> Vec<Mic> {
 }
 
 /// Le plateau tel que la réalisation le voit : une voix par micro.
-fn set(c: &Config, s: &Show, mics: &[Mic], signal: &HashSet<String>, video: impl Fn(&str) -> bool) -> Set {
+fn set(c: &Config, st: &Studio, s: &Show, mics: &[Mic], signal: &HashSet<String>, video: impl Fn(&str) -> bool) -> Set {
     let of = |id: &String| s.people.iter().find(|p| p.id == *id);
     let people = mics
         .iter()
@@ -130,7 +137,7 @@ fn set(c: &Config, s: &Show, mics: &[Mic], signal: &HashSet<String>, video: impl
         })
         .collect();
     let shots = c
-        .cams(s, video)
+        .cams(st, s, video)
         .map(|id| {
             let sees = |p: &String| of(p).is_some_and(|p| p.cam == id);
             let assigned = s.people.iter().any(|p| p.cam == id);
@@ -244,7 +251,7 @@ pub fn run(app: &Arc<App>) {
                 signal.insert(i.id.clone());
             }
         }
-        step(app, (&mut d, &mut held), s, &mics, &set(&c, s, &mics, &signal, has), &speaking, signal);
+        step(app, (&mut d, &mut held), s, &mics, &set(&c, &app.studio(), s, &mics, &signal, has), &speaking, signal);
     }
 }
 
@@ -362,7 +369,9 @@ mod tests {
             ["1", "2", "3", "4", "m1"].map(|i| Input { id: i.into(), name: format!("Cam {i}"), ..Input::default() });
         let c = Config { inputs: inputs.to_vec(), ..Config::default() };
         let m = mics(&s);
-        let x = set(&c, &s, &m, &["1".to_string(), "2".into()].into(), |id| id != "m1");
+        let cam = |i: &str| crate::hub::Camera { id: i.into(), ..Default::default() };
+        let st = Studio { cameras: ["1", "2", "3", "4"].map(cam).into(), ..Studio::home() };
+        let x = set(&c, &st, &s, &m, &["1".to_string(), "2".into()].into(), |id| id != "m1");
         // Deux personnes dans le même micro : une seule voix.
         assert_eq!(x.people.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["Ann", "Bob et Cy"]);
         let l: Vec<_> = x.shots.iter().map(|s| (s.cam.as_str(), s.who.clone(), s.wide, s.ok)).collect();

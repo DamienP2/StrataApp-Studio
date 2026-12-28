@@ -229,7 +229,9 @@ pub fn screen(app: Arc<App>, ws: WebSocketUpgrade) -> Response {
 /// La caméra de la personne qui s'essaie.
 fn tried(app: &App) -> Option<String> {
     let who = app.guide.lock().unwrap().who.clone();
-    app.config().current()?.people.iter().find(|p| p.id == who).map(|p| p.cam.clone()).filter(|c| !c.is_empty())
+    let c = app.config();
+    let s = c.current()?;
+    s.people.iter().find(|p| p.id == who).map(|p| app.shows(s, p)).filter(|c| !c.is_empty())
 }
 
 fn message(kind: u8, id: &str, body: &[u8]) -> Message {

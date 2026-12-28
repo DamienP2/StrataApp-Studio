@@ -420,8 +420,8 @@ enum Do {
     More,
     /// Allumer, réessayer, continuer sans, éteindre, rester allumé.
     Power(&'static str),
-    /// L'ordinateur : `full`, `side` ; vide : retiré.
-    Computer(&'static str),
+    /// Une autre source : `full`, `side` ; vide : retirée.
+    Source(String, &'static str),
     /// Un média (vide : l'arrêter) ; la liste des médias.
     Jingle(String),
     Jingles(bool),
@@ -493,8 +493,9 @@ struct Now {
     rest: Option<Rest>,
     /// Il va s'éteindre seul.
     soon: bool,
-    /// L'ordinateur a une image : ce qui est montré, et comment l'émission le montre.
-    computer: Option<(&'static str, &'static str)>,
+    /// Les autres sources de l'émission : leur nom, comment les montrer ; celle qui se voit.
+    sources: Vec<(String, String, &'static str)>,
+    source: String,
     jingles: Vec<(String, String)>,
     /// Le jingle qui passe, et ses secondes.
     playing: Option<(String, i64)>,
@@ -504,6 +505,8 @@ struct Now {
 
 #[derive(Clone, Default, Debug)]
 struct Roll {
+    /// Une durée est prévue ; sans : `left` descend sous zéro, c'est le temps écoulé.
+    long: bool,
     left: i64,
     live: bool,
     guided: bool,
@@ -557,9 +560,10 @@ fn now(app: &App) -> Now {
     n.soon = power["offAt"].is_i64();
     let Some(s) = s else { return n };
     n.jingles = s.jingles.iter().filter(|j| j.kind != "back").map(|j| (j.id.clone(), j.name.clone())).collect();
-    n.computer = insert::computer(app)
-        .filter(|id| app.air.lock().unwrap().signal.contains(id))
-        .map(|_| (app.insert.doc().said(), insert::Doc::of(&s.computer).said()));
+    let called = |id: &str| c.input(id).map(|i| i.name.clone()).filter(|n| !n.is_empty());
+    let one = |(id, how): (String, insert::Doc)| (id.clone(), called(&id).unwrap_or("Source".into()), how.said());
+    n.sources = insert::sources(app, s).into_iter().map(one).collect();
+    n.source = app.insert.doc().1;
     let mut l: Vec<&Person> = s.people.iter().collect();
     l.sort_by_key(|p| !p.host);
     n.people = l.iter().map(|p| (p.id.clone(), first(p), g.tests.get(&p.id).map_or("", |t| t.state))).collect();
@@ -573,6 +577,7 @@ fn now(app: &App) -> Now {
         let short = |n: &str| n.rsplit(" · ").next().unwrap_or(n).to_string();
         let name = |id: String| (id.clone(), c.input(&id).map(|i| short(&i.name)).unwrap_or_default());
         Roll {
+            long: s.minutes > 0,
             left: (zero + s.minutes as i64 * 60_000 - now_ms()) / 1000,
             live: screen::is_live(app, live, Some(s)),
             guided: live.is_some(),
@@ -644,9 +649,15 @@ fn layout(n: usize, w: &Now, live: bool, shows: bool, page: usize) -> Vec<Option
     } else if let Some(r) = &w.roll {
         let mut head = vec![];
         if n >= 15 {
-            let late = r.left < 0;
-            let face = Face1::Big(time(r.left), if late { "Dépassé" } else { "Reste" }.into());
-            head.push(Key { ink: if r.left <= 300 { AMBER } else { WHITE }, ..key(Do::Nothing, face) });
+            let says = if !r.long {
+                "Écoulé"
+            } else if r.left < 0 {
+                "Dépassé"
+            } else {
+                "Reste"
+            };
+            let face = Face1::Big(time(r.left), says.into());
+            head.push(Key { ink: if r.long && r.left <= 300 { AMBER } else { WHITE }, ..key(Do::Nothing, face) });
         }
         let cam = |(id, name): &(String, String)| Key {
             edge: (*id == r.on && !r.hold).then_some(RED),
@@ -654,9 +665,10 @@ fn layout(n: usize, w: &Now, live: bool, shows: bool, page: usize) -> Vec<Option
         };
         let on = |k: Key, on: bool, c: Color| if on { Key { back: c, ink: DARK, ..k } } else { k };
         let mut mid: Vec<Key> = r.cams.iter().map(cam).collect();
-        if let Some((now, how)) = w.computer {
-            let k = sign(Do::Computer(if now.is_empty() { how } else { "" }), Icon::Screen, "Ordinateur");
-            mid.push(Key { edge: (!now.is_empty()).then_some(RED), ..k });
+        for (id, name, how) in &w.sources {
+            let on = w.source == *id;
+            let k = sign(Do::Source(id.clone(), if on { "" } else { how }), Icon::Screen, name);
+            mid.push(Key { edge: on.then_some(RED), ..k });
         }
         if let Some((name, left)) = &w.playing {
             // Un jingle passe : ses secondes ; appuyer l'arrête.
@@ -915,7 +927,7 @@ fn go(app: &Arc<App>, d: Do, live: bool) -> Result<(), String> {
         Do::Hold(on) => guide::hold(app, on),
         Do::Over => takes::over(app),
         Do::Power(what) => power::act(app, what),
-        Do::Computer(how) => insert::show(app, insert::Doc::of(how)),
+        Do::Source(id, how) => insert::show(app, &id, insert::Doc::of(how)),
         Do::Jingle(id) => insert::play(app, &id, false),
         Do::Resume => engine::auto(app).map_err(|e| e.1),
         Do::Nothing | Do::Shows(_) | Do::Jingles(_) | Do::Live(_) | Do::More => Ok(()),
@@ -1058,7 +1070,8 @@ mod tests {
         assert_eq!(said(&l[11..12]), ["Éteindre"]);
         assert!(l[14].as_ref().unwrap().long);
         assert_eq!(said(&layout(6, &w, false, true, 0)), ["Retour", "É1", "É2", "É3", "-", "-"]);
-        w.roll = Some(Roll { left: 125, guided: true, cams: some(5, "C"), on: "2".into(), ..Roll::default() });
+        w.roll =
+            Some(Roll { long: true, left: 125, guided: true, cams: some(5, "C"), on: "2".into(), ..Roll::default() });
         let l = layout(15, &w, false, false, 0);
         assert_eq!(said(&l[..7]), ["2:05", "C1", "C2", "C3", "C4", "C5", "-"]);
         assert_eq!(said(&l[11..]), ["Auto", "Bon moment", "On la refait", "Terminer"]);
@@ -1066,11 +1079,16 @@ mod tests {
         // Six touches : les caméras se feuillettent.
         assert_eq!(said(&layout(6, &w, false, false, 0)), ["C1", "C2", "1/3", "Auto", "On la refait", "Terminer"]);
         assert_eq!(said(&layout(6, &w, false, false, 2)), ["C5", "-", "3/3", "Auto", "On la refait", "Terminer"]);
-        // L'ordinateur et les jingles suivent les caméras ; la réalisation rend la main d'un appui.
-        let mut x = Now { computer: Some(("", "side")), jingles: some(2, "J"), led: true, ..w.clone() };
+        // Les autres sources et les jingles suivent les caméras ; la réalisation rend la main d'un appui.
+        let mut x = Now {
+            sources: vec![("p".into(), "Ordinateur".into(), "side")],
+            jingles: some(2, "J"),
+            led: true,
+            ..w.clone()
+        };
         let l = layout(15, &x, false, false, 0);
         assert_eq!(said(&l[6..12]), ["Ordinateur", "Médias", "-", "-", "-", "Reprendre"]);
-        assert_eq!(l[6].as_ref().unwrap().does, Do::Computer("side"));
+        assert_eq!(l[6].as_ref().unwrap().does, Do::Source("p".into(), "side"));
         assert_eq!(said(&layout(6, &x, false, true, 0)), ["Retour", "J1", "J2", "-", "-", "-"]);
         x.playing = Some(("J1".into(), 7));
         assert_eq!(said(&layout(15, &x, false, false, 0)[7..8]), ["0:07"]);

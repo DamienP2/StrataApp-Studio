@@ -12,8 +12,8 @@ use serde_json::{json, Value};
 use crate::{
     core::Hand,
     dests,
-    model::{Input, Show},
-    new_id, now_ms, speech,
+    model::{same, Input, Person, Show, Wish},
+    new_id, now_ms, sony, speech,
     takes::{self, Mark},
     ApiResult, App,
 };
@@ -264,20 +264,80 @@ pub fn improvise(app: &App) -> ApiResult<()> {
     let seen = |i: &&Input| signal.contains(&i.id);
     let has = |i: &Input| app.feeds.get(&i.id).map(|f| (f.source.video.is_some(), !f.source.audio.is_empty()));
     let c = app.config();
-    let cams = c.pictures();
+    let st = app.studio();
     let faces: Vec<String> =
-        cams.clone().filter(seen).filter(|i| has(i) == Some((true, true))).map(|i| i.id.clone()).collect();
-    let sound = cams.clone().find(|i| has(i) == Some((false, true))).map(|i| i.id.clone());
+        c.pictures(&st).filter(seen).filter(|i| has(i) == Some((true, true))).map(|i| i.id.clone()).collect();
+    let sound = c.inputs.iter().find(|i| has(i) == Some((false, true))).map(|i| i.id.clone());
     app.change(|c| {
         c.improvise(&faces, sound);
+        c.current_mut().into_iter().for_each(|s| s.sit(&st));
         Ok(())
     })?;
     *app.guide.lock().unwrap() = Default::default();
     Ok(())
 }
 
+/// Le parcours commence ou corrige une émission. `plan` : une de Newsroom, avec les personnes prévues.
+pub fn begin(app: &App, plan: &str, mut w: Wish) -> ApiResult<String> {
+    if let Some(p) = app.day.read().unwrap().plans.iter().find(|p| !plan.is_empty() && p.id == plan) {
+        w.planned = true;
+        w.guests = p.slot.people.iter().map(|g| (g.name.clone(), g.role.clone(), g.host)).collect();
+    }
+    let known = app.config();
+    for g in w.guests.iter_mut().filter(|g| g.1.is_empty()) {
+        g.1 = known.known.iter().find(|k| same(&k.name, &g.0)).map(|k| k.role.clone()).unwrap_or_default();
+    }
+    let st = app.studio();
+    let sound = |id: &str| app.feeds.get(id).is_some_and(|f| !f.source.audio.is_empty());
+    let mut id = String::new();
+    app.change(|c| {
+        id = c.begin(&st, w, sound);
+        Ok(())
+    })?;
+    *app.guide.lock().unwrap() = Guide::default();
+    Ok(id)
+}
+
+/// La caméra motorisée de cette personne va sur elle : à son cadre, ou en la suivant seule.
+fn aim(app: &Arc<App>, p: &Person) {
+    if let Some(c) = app.studio().camera(&p.cam).filter(|c| c.kind == "ptz") {
+        sony::aim(
+            app,
+            c,
+            &p.frame,
+            if !p.auto {
+                ""
+            } else if p.size.is_empty() {
+                "mid"
+            } else {
+                &p.size
+            },
+        );
+    }
+}
+
+/// Le cadre de quelqu'un, au doigt ou tout seul.
+pub fn framing(app: &Arc<App>, who: &str, auto: bool, size: &str) -> ApiResult<()> {
+    app.change(|c| {
+        let s = c.current_mut().ok_or("no show is open")?;
+        let p = s.people.iter_mut().find(|p| p.id == who).ok_or("this is no longer here")?;
+        (p.auto, p.size) = (auto, size.into());
+        Ok(())
+    })?;
+    if let Some(p) = app.config().current().and_then(|s| s.people.iter().find(|p| p.id == who)) {
+        let mut p = p.clone();
+        if !auto {
+            // Rendu à la main, le cadre est celui où la caméra l'a laissé.
+            p.frame.clear();
+            app.heads.drive(&p.cam, &p.id, [0.0; 3]);
+        }
+        aim(app, &p);
+    }
+    Ok(())
+}
+
 /// Une personne s'essaie (vide : plus personne) ; sa caméra motorisée revient sur elle.
-pub fn try_out(app: &App, who: &str) {
+pub fn try_out(app: &Arc<App>, who: &str) {
     {
         let mut g = app.guide.lock().unwrap();
         // L'écran de contrôle revient au tournage du jour.
@@ -289,16 +349,16 @@ pub fn try_out(app: &App, who: &str) {
     }
     let c = app.config();
     if let Some(p) = c.current().and_then(|s| s.people.iter().find(|p| p.id == who)) {
-        app.heads.recall(&p.cam, &p.frame);
+        aim(app, p);
     }
 }
 
-/// Le doigt qui cadre la personne qui s'essaie.
-pub fn frame(app: &App, v: [f32; 3]) -> Result<(), String> {
-    let who = app.guide.lock().unwrap().who.clone();
+/// Le doigt qui cadre : la caméra de cette personne, ou celle du plan large (`who` vide).
+pub fn frame(app: &App, who: &str, cam: &str, v: [f32; 3]) -> Result<(), String> {
     let c = app.config();
-    let p = c.current().and_then(|s| s.people.iter().find(|p| p.id == who)).ok_or("this is no longer here")?;
-    app.heads.drive(&p.cam, &p.id, v).then_some(()).ok_or("this camera does not answer".into())
+    let s = c.current().ok_or("no show is open")?;
+    let own = s.people.iter().find(|p| p.id == who).map(|p| p.cam.as_str());
+    app.heads.drive(own.unwrap_or(cam), who, v).then_some(()).ok_or("this camera does not answer".into())
 }
 
 /// Les caméras motorisées : le cadre que quelqu'un vient de recevoir se garde avec sa place ; celle qui est à
@@ -318,12 +378,12 @@ fn heads(app: &App) {
 }
 
 /// Au début du tournage, chaque caméra motorisée est sur son cadre : celui de la seule personne qu'elle montre.
-fn place(app: &App) {
+fn place(app: &Arc<App>) {
     let c = app.config();
     let Some(s) = c.current() else { return };
     for p in &s.people {
         if s.people.iter().filter(|x| x.cam == p.cam).count() == 1 {
-            app.heads.recall(&p.cam, &p.frame);
+            aim(app, p);
         }
     }
 }

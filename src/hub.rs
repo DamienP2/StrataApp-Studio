@@ -118,6 +118,23 @@ impl Hub {
         self.apps.read().unwrap().iter().find(|a| a.id == id).cloned()
     }
 
+    /// Le nom d'un studio dans une adresse : `voltaire` ; un deuxième du même nom a son numéro.
+    pub fn slug(&self, a: &App) -> String {
+        let of = |a: &App| Some(slug(&a.studio().name)).filter(|s| !s.is_empty()).unwrap_or("studio".into());
+        let own = of(a);
+        let first = self.apps().iter().find(|x| of(x) == own).is_none_or(|x| x.id == a.id);
+        if first {
+            own
+        } else {
+            format!("{own}-{}", a.studio().number)
+        }
+    }
+
+    /// Celui qui a cette adresse.
+    pub fn of_slug(&self, s: &str) -> Option<Arc<App>> {
+        self.apps().into_iter().find(|a| self.slug(a) == s)
+    }
+
     /// Le studio dont ce poste est une commande.
     pub fn of_station(&self, station: &str) -> Option<Arc<App>> {
         let has = |a: &&Arc<App>| a.studio().controls.iter().any(|c| c.kind != "deck" && c.station == station);
@@ -199,7 +216,12 @@ impl Hub {
 
     /// Ce qui est branché, pour la page du Core.
     pub fn plugged(&self) -> Value {
-        let l = self.apps().into_iter().map(|a| (a.id.clone(), a.plugged()));
+        let l = self.apps().into_iter().map(|a| {
+            let (mut v, slug) = (a.plugged(), self.slug(&a));
+            v["page"] = json!({ "online": a.config_open(), "url": format!("/studio/{slug}") });
+            v["screen"]["url"] = json!(a.door(&slug));
+            (a.id.clone(), v)
+        });
         json!({ "studios": l.collect::<serde_json::Map<_, _>>() })
     }
 }
@@ -238,10 +260,11 @@ pub fn follow(hub: &Arc<Hub>) {
             }
             *s.busy.lock().unwrap() = s.core.busy();
         }
+        let names: Vec<String> = hub.apps().iter().map(|a| a.studio().name.clone()).collect();
         for a in hub.apps() {
             if n.is_multiple_of(7) {
                 // Une réponse manquée n'efface pas le jour.
-                if let Some(d) = day::read(&a, &a.config().shows) {
+                if let Some(d) = day::read(&a, &a.config().shows, &names) {
                     *a.day.write().unwrap() = d;
                 }
             }
@@ -269,6 +292,7 @@ impl App {
             }
             l.extend(c.inputs.drain(..).filter(|i| !s.has(&i.id)));
             c.inputs = l;
+            c.shows.iter_mut().for_each(|x| x.sit(&s));
             Ok(())
         });
     }
@@ -296,6 +320,20 @@ impl App {
         flow(&self.id, c)
     }
 
+    fn seen(&self, at: &std::sync::atomic::AtomicI64) -> bool {
+        crate::now_ms() - at.load(Ordering::Relaxed) < 5000
+    }
+
+    /// Une tablette est sur sa page (elle attend un changement au plus vingt secondes).
+    fn config_open(&self) -> bool {
+        crate::now_ms() - self.held.load(Ordering::Relaxed) < 25_000
+    }
+
+    /// L'adresse de son écran de contrôle.
+    pub fn door(&self, slug: &str) -> String {
+        format!("/ecran/{slug}-{}", self.config().door)
+    }
+
     fn plugged(&self) -> Value {
         let s = self.studio();
         let signal = self.air.lock().unwrap().signal.clone();
@@ -320,9 +358,28 @@ impl App {
             "recorders": recorders.collect::<serde_json::Map<_, _>>(),
             "cameras": cameras.collect::<serde_json::Map<_, _>>(),
             "controls": controls.collect::<serde_json::Map<_, _>>(),
-            "screen": { "online": crate::now_ms() - self.watched.load(Ordering::Relaxed) < 5000, "url": format!("/e/{}", self.config().screen) },
+            "screen": { "online": self.seen(&self.watched) },
         })
     }
+}
+
+/// Un nom dans une adresse : « Studio Zoé » donne `studio-zoe`.
+pub fn slug(name: &str) -> String {
+    let plain = |c: char| match c {
+        'à' | 'â' | 'ä' | 'á' | 'ã' => "a".into(),
+        'é' | 'è' | 'ê' | 'ë' => "e".into(),
+        'î' | 'ï' | 'í' => "i".into(),
+        'ô' | 'ö' | 'ó' | 'õ' => "o".into(),
+        'ù' | 'û' | 'ü' | 'ú' => "u".into(),
+        'ç' => "c".into(),
+        'ñ' => "n".into(),
+        'œ' => "oe".into(),
+        'æ' => "ae".into(),
+        c if c.is_ascii_alphanumeric() => c.to_string(),
+        _ => "-".into(),
+    };
+    let s: String = name.to_lowercase().chars().map(plain).collect::<Vec<String>>().concat();
+    s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-").chars().take(40).collect()
 }
 
 pub fn channel(studio: &str, c: &str) -> String {
@@ -341,7 +398,7 @@ pub fn flow(studio: &str, c: &str) -> String {
 #[derive(Clone)]
 struct Pick(String);
 
-/// `/s/<studio>/api/…` devient `/api/…`.
+/// `/s/<studio>/api/…` devient `/api/…` ; `/s/~<nom>/api/…` : par le nom de son adresse.
 pub fn pick<B>(mut r: Request<B>) -> Request<B> {
     let Some((id, rest)) = r.uri().path_and_query().and_then(|p| p.as_str().strip_prefix("/s/")?.split_once('/'))
     else {
@@ -365,7 +422,7 @@ impl FromRequestParts<Arc<Hub>> for Room {
 
     async fn from_request_parts(p: &mut Parts, hub: &Arc<Hub>) -> Result<Room, Self::Rejection> {
         let app = if let Some(Pick(id)) = p.extensions.get::<Pick>() {
-            hub.get(id)
+            id.strip_prefix('~').map_or_else(|| hub.get(id), |s| hub.of_slug(s))
         } else {
             let station = p.headers.get("x-strata-station").and_then(|v| v.to_str().ok()).unwrap_or_default();
             hub.of_station(station).or_else(|| hub.apps().first().cloned())
@@ -400,6 +457,7 @@ mod tests {
             (r.uri().to_string().as_str(), r.extensions().get::<Pick>().unwrap().0.as_str()),
             ("/api/state?v=2", "s-1")
         );
+        assert_eq!(["Studio Zoé", "  L’Œil & co ", "!"].map(slug), ["studio-zoe", "l-oeil-co", ""]);
         for u in ["/s/s-1/", "/api/state", "/e/abc"] {
             let r = pick(Request::builder().uri(u).body(()).unwrap());
             assert!(r.uri() == u && r.extensions().get::<Pick>().is_none());

@@ -15,8 +15,8 @@ export function Eye({ id, ok = true, big, soft, c = '' }: { id?: string | null; 
   return <div className={`pic ${soft ? 'soft' : ''} ${c}`}>{id && ok && <canvas ref={ref} />}</div>;
 }
 
-export const STEPS = ['Émission', 'Invités', 'Test', 'Tournage'];
-export const Steps = ({ on, go, bare }: { on: number; go?: (n: number) => void; bare?: boolean }) => <nav className="steps">{STEPS.map((s, i) => <button key={s} type="button" disabled={!go || i >= on} aria-current={i === on ? 'step' : undefined} className={i === on ? 'on' : i < on && !bare ? 'ok' : ''} onClick={() => go?.(i)}>{i < on && !bare && <Check size={14} strokeWidth={2.4} />}<span>{s}</span></button>)}</nav>;
+export const STEPS = ['Émission', 'Détails', 'Placement', 'Caméras', 'Test', 'Tournage'];
+export const Steps = ({ on, go, bare }: { on: number; go?: (n: number) => void; bare?: boolean }) => <nav className="steps">{STEPS.map((s, i) => <button key={s} type="button" disabled={!go || i >= on} aria-current={i === on ? 'step' : undefined} className={i === on ? 'on' : i < on && !bare ? 'ok' : ''} onClick={() => go?.(i)}>{i < on && !bare ? <Check size={14} strokeWidth={2.4} /> : <em>{i + 1}</em>}<span>{s}</span></button>)}</nav>;
 
 /** 22:52, ou 1:05:00. */
 export const mmss = (ms: number) => {
@@ -24,8 +24,8 @@ export const mmss = (ms: number) => {
   const [h, m, x] = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, '0'));
   return s >= 3600 ? `${+h}:${m}:${x}` : `${m}:${x}`;
 };
-/** 45 min, 1 h 05. */
-export const minutes = (n: number) => (n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${String(n % 60).padStart(2, '0')}` : ''}`);
+/** 45 min, 1 h 05 ; 0 : pas de durée prévue. */
+export const minutes = (n: number) => (!n ? 'Libre' : n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${String(n % 60).padStart(2, '0')}` : ''}`);
 /** 1 min 57, 42 s. */
 export const lasts = (ms: number) => {
   const s = Math.max(1, Math.round(ms / 1000));
@@ -79,8 +79,8 @@ export const asks = (n: string, state: Tried | undefined, other: string): [strin
     case 'low': return [`${f}, rapprochez le micro`, 'Dites votre nom et votre fonction'];
     case 'loud': return [`${f}, éloignez un peu le micro`, 'Dites votre nom et votre fonction'];
     case 'other': return [`C’est le micro ${of(other)} qui réagit`, 'Dites votre nom et votre fonction'];
-    case 'mute': return [`${f} n’a pas de micro`, 'À choisir dans la régie'];
-    case 'dark': return [`Pas d’image de ${f}`, 'À vérifier dans la régie'];
+    case 'mute': return [`${f} n’a pas de micro`, 'À choisir sur la tablette'];
+    case 'dark': return [`Pas d’image de ${f}`, 'Caméra à vérifier'];
     default: return ['', 'Dites votre nom et votre fonction'];
   }
 };

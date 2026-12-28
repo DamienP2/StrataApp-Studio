@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{hub::Hub, rig::Camera};
+use crate::{hub::Hub, rig::Camera, App};
 
 const EVERY: Duration = Duration::from_secs(20);
 
@@ -29,11 +29,29 @@ struct Seen {
 }
 
 #[derive(Default)]
-pub struct Accounts(Mutex<HashMap<String, Seen>>);
+pub struct Accounts(Mutex<HashMap<String, Seen>>, Mutex<HashMap<String, Follow>>);
+
+/// Le cadrage automatique demandé à une caméra (vide : arrêté), et ce qu'elle a répondu.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Follow {
+    pub size: String,
+    pub said: Option<bool>,
+    /// La demande : une plus récente la remplace.
+    n: u64,
+}
 
 impl Accounts {
     pub fn refused(&self, id: &str) -> bool {
         self.0.lock().unwrap().get(id).is_some_and(|s| s.door == Door::Refused)
+    }
+
+    /// Elle sait suivre quelqu'un seule (« PTZ Auto Framing »).
+    pub fn follows(&self, id: &str) -> bool {
+        self.model(id).is_some_and(|m| ["AM7", "FR7", "A40", "A12"].iter().any(|k| m.ends_with(k)))
+    }
+
+    pub fn following(&self, id: &str) -> Follow {
+        self.1.lock().unwrap().get(id).cloned().unwrap_or_default()
     }
 
     pub fn model(&self, id: &str) -> Option<String> {
@@ -113,6 +131,55 @@ fn ask(host: &str, uri: &str, user: &str, password: &str) -> Result<String, Door
 pub fn power(c: &Camera, on: bool) -> bool {
     let uri = format!("/command/main.cgi?System={}", if on { "on" } else { "standby" });
     !c.user.is_empty() && ask(c.host(), &uri, &c.user, &c.password).is_ok()
+}
+
+/// La place que prend la personne dans l'image, dans l'échelle de la caméra : serré, poitrine, taille.
+fn framing(size: &str) -> u32 {
+    match size {
+        "tight" => 200,
+        "loose" => 510,
+        _ => 310,
+    }
+}
+
+/// Cadre quelqu'un : la caméra va à son cadre gardé, puis le suit seule si `size` n'est pas vide.
+pub fn aim(app: &Arc<App>, c: &Camera, frame: &str, size: &str) {
+    let l = &app.accounts;
+    let had = l.following(&c.id);
+    if size.is_empty() && (had.size.is_empty() || !l.follows(&c.id)) {
+        // Rien à arrêter.
+        app.heads.recall(&c.id, frame);
+        return;
+    }
+    if had.size == size && had.said != Some(false) {
+        return;
+    }
+    let n = had.n + 1;
+    l.1.lock().unwrap().insert(c.id.clone(), Follow { size: size.into(), said: None, n });
+    let (app, c, frame, size) = (app.clone(), c.clone(), frame.to_string(), size.to_string());
+    std::thread::spawn(move || {
+        let go = |q: &str| {
+            let r = ask(c.host(), &format!("/analytics/ptzautoframing.cgi?{q}"), &c.user, &c.password);
+            r.inspect_err(|e| tracing::warn!("WARN {}: PtzAutoFraming {e:?}", c.name)).is_ok()
+        };
+        let mut ok = had.size.is_empty() || go("PtzAutoFraming=off");
+        if had.size.is_empty() || size.is_empty() {
+            app.heads.recall(&c.id, &frame);
+        }
+        if !size.is_empty() {
+            if !frame.is_empty() && had.size.is_empty() {
+                // Le temps d'y aller : elle suit qui est devant elle.
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+            if app.accounts.following(&c.id).n != n {
+                return;
+            }
+            ok = go("PtzAutoFraming=on") && go(&format!("PtzAutoFramingAdjustSetting=0,0,{}", framing(&size)));
+        }
+        if let Some(f) = app.accounts.1.lock().unwrap().get_mut(&c.id).filter(|f| f.n == n) {
+            f.said = Some(ok);
+        }
+    });
 }
 
 /// Vérifie les comptes, un à la fois.

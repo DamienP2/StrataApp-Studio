@@ -12,7 +12,7 @@ installTooltips();
 installEscape();
 
 // L'écran de contrôle : la même page, sans session, à son adresse.
-const code = location.pathname.match(/^\/e\/(\w+)\/?$/)?.[1];
+const code = location.pathname.match(/^\/(?:e\/|ecran\/[\w-]*-)(\w+)\/?$/)?.[1];
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

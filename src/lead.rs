@@ -23,11 +23,17 @@ pub fn called(kind: &str) -> &'static str {
     }
 }
 
+/// L'entrée de Studio que porte `in:<entrée>`.
+fn source(what: &str) -> Option<&str> {
+    what.strip_prefix("in:")
+}
+
 /// Ce que montre le mélangeur, dit par quelqu'un d'autre que Studio.
 pub enum Taken {
     /// Cette caméra (ou cet invité).
     Cam(String),
-    Doc,
+    /// Une autre source, en grand.
+    Doc(String),
     /// Ce que fabrique Studio, ou une entrée qu'il ne connaît pas.
     Other,
 }
@@ -50,8 +56,8 @@ impl App {
         let m = self.studio().mixer.clone();
         let Some(p) = m.inputs.iter().find(|p| self.slot(p) == n) else { return Taken::Other };
         match p.what.as_str() {
-            "pc" => Taken::Doc,
             "studio" | "mics" => Taken::Other,
+            w if source(w).is_some() => Taken::Doc(source(w).unwrap_or_default().into()),
             w => {
                 let c = self.config();
                 let cam = c.inputs.iter().find(|i| i.id == w || self.what(&i.id) == w);
@@ -68,9 +74,9 @@ impl App {
             return plug("studio");
         }
         match self.insert.doc() {
-            Doc::Full => plug("pc").or_else(|| plug("studio")),
-            Doc::Side => plug("studio"),
-            Doc::Off => plug(&self.what(cam)),
+            (Doc::Full, id) => plug(&format!("in:{id}")).or_else(|| plug("studio")),
+            (Doc::Side, _) => plug("studio"),
+            (Doc::Off, _) => plug(&self.what(cam)),
         }
     }
 
@@ -94,8 +100,7 @@ impl App {
 
     pub fn lead_view(&self) -> Value {
         let next = || match self.taken(self.desk.note(|s| s.preview)?) {
-            Taken::Cam(c) => Some(c),
-            Taken::Doc => crate::insert::computer(self),
+            Taken::Cam(c) | Taken::Doc(c) => Some(c),
             Taken::Other => None,
         };
         json!(self.led().map(|l| json!({ "at": l.at, "on": l.on, "next": next() })))
@@ -125,8 +130,8 @@ impl App {
             self.insert.stop();
         }
         match &t {
-            Taken::Doc => self.insert.show(Doc::Full),
-            Taken::Cam(_) => self.insert.show(Doc::Off),
+            Taken::Doc(id) => self.insert.show(Doc::Full, id),
+            Taken::Cam(_) => self.insert.hide(),
             Taken::Other => {}
         }
         Some(t)

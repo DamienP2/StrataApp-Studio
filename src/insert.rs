@@ -1,4 +1,4 @@
-//! Ce qui remplace le plateau un moment : l'ordinateur, en grand ou à côté de la personne, et les médias. Le programme
+//! Ce qui remplace le plateau un moment : une autre source (un ordinateur), en grand ou à côté de la personne, et les médias. Le programme
 //! ([`crate::mix`]) les prend image par image ; avec un mélangeur, Studio les lui envoie sur son entrée à lui.
 use std::{
     io::Read,
@@ -20,7 +20,6 @@ use crate::{
     model::{Jingle, Show},
     now_ms,
     paint::{corner, Canvas, Color},
-    rig,
     scale::{fit, Fit, Pic, Plan, Rect, Scan, ALL},
     App,
 };
@@ -174,7 +173,8 @@ impl Drop for Play {
 
 #[derive(Default)]
 pub struct Insert {
-    doc: Mutex<Doc>,
+    /// La source montrée, et comment.
+    doc: Mutex<(Doc, String)>,
     play: Mutex<Option<Play>>,
     /// Le média demandé, le temps qu'il s'ouvre.
     opening: Mutex<Option<String>>,
@@ -185,12 +185,17 @@ pub struct Insert {
 }
 
 impl Insert {
-    pub fn doc(&self) -> Doc {
-        *self.doc.lock().unwrap()
+    pub fn doc(&self) -> (Doc, String) {
+        self.doc.lock().unwrap().clone()
     }
 
-    pub fn show(&self, d: Doc) {
-        *self.doc.lock().unwrap() = d;
+    pub fn show(&self, d: Doc, id: &str) {
+        *self.doc.lock().unwrap() = (d, id.into());
+    }
+
+    /// Le plateau revient.
+    pub fn hide(&self) {
+        self.show(Doc::Off, "");
     }
 
     /// Un média qui a une image est à l'écran.
@@ -231,8 +236,10 @@ impl Insert {
 
     pub fn view(&self) -> Value {
         let p = self.play.lock().unwrap();
+        let (how, id) = self.doc();
         json!({
-            "doc": self.doc().said(),
+            "doc": how.said(),
+            "source": id,
             "jingle": p.as_ref().map(Play::view),
             "opening": *self.opening.lock().unwrap(),
         })
@@ -243,21 +250,25 @@ pub fn folder(data: &Path) -> PathBuf {
     data.join("jingles")
 }
 
-/// L'ordinateur du studio : son entrée.
-pub fn computer(app: &App) -> Option<String> {
-    let s = app.studio();
-    s.computer.then(|| rig::extra(&s.id, "pc"))
+/// Les sources dont l'émission se sert et qui ont une image, et comment les montrer.
+pub fn sources(app: &App, s: &Show) -> Vec<(String, Doc)> {
+    let a = app.air.lock().unwrap();
+    s.sources.iter().filter(|x| a.signal.contains(x.0)).map(|(id, how)| (id.clone(), Doc::of(how))).collect()
 }
 
-/// Montre l'ordinateur, ou le retire.
-pub fn show(app: &App, d: Doc) -> Result<(), String> {
-    if d != Doc::Off {
-        let pc = computer(app).ok_or("this studio has no computer")?;
-        if !app.air.lock().unwrap().signal.contains(&pc) {
-            return Err("the computer has no picture".into());
-        }
+/// Montre une source de l'émission, ou la retire.
+pub fn show(app: &App, id: &str, d: Doc) -> Result<(), String> {
+    if d == Doc::Off {
+        app.insert.hide();
+        return Ok(());
     }
-    app.insert.show(d);
+    if !app.config().current().is_some_and(|s| s.sources.contains_key(id)) {
+        return Err("this source is not in the show".into());
+    }
+    if !app.air.lock().unwrap().signal.contains(id) {
+        return Err("this source has no picture".into());
+    }
+    app.insert.show(d, id);
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-//! L'écran de contrôle (`/e/<code>`) : sans session, à une adresse qui ne se devine pas. Il ne montre que ce que le
+//! L'écran de contrôle (`/ecran/<studio>-<code>`) : sans session, à une adresse qui ne se devine pas. Il ne montre que ce que le
 //! plateau voit déjà : le retour, l'essai, le décompte, la question à reprendre, le temps restant.
 use std::sync::{atomic::Ordering, Arc};
 
@@ -20,10 +20,10 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/e/api/{code}/decor/{file}", get(decor))
 }
 
-/// Un code au hasard : seize signes.
+/// Un code au hasard : huit signes, assez courts pour être tapés une fois au clavier d'une télévision.
 pub fn code() -> String {
     const L: &[u8; 32] = b"abcdefghjkmnpqrstuvwxyz234567890";
-    let mut b = [0u8; 16];
+    let mut b = [0u8; 8];
     if let Err(e) = std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b)) {
         tracing::error!("ERROR no random numbers: {e}");
         return String::new();
@@ -33,31 +33,40 @@ pub fn code() -> String {
 
 /// Au premier lancement : son adresse.
 pub fn ready(app: &App) {
-    if app.config().screen.is_empty() {
+    if app.config().door.is_empty() {
         let _ = app.change(|c| {
-            c.screen = code();
+            c.door = code();
             Ok(())
         });
     }
 }
 
+/// Une nouvelle adresse : celles d'avant ne marchent plus.
+pub fn renew(app: &App) -> ApiResult<()> {
+    app.change(|c| {
+        (c.door, c.screen) = (code(), String::new());
+        Ok(())
+    })
+    .map(|_| ())
+}
+
 /// Le studio dont c'est l'écran.
 fn known(hub: &Hub, c: &str) -> ApiResult<Arc<App>> {
-    let ours = |a: &Arc<App>| !c.is_empty() && a.config().screen == c;
+    let ours = |a: &Arc<App>| !c.is_empty() && (a.config().door == c || a.config().screen == c);
     hub.apps().into_iter().find(ours).ok_or((StatusCode::NOT_FOUND, "nothing here".into()))
 }
 
 /// L'heure prévue, la durée (minutes) : celles de Newsroom, sinon celle réglée.
 pub fn times(app: &App, s: &Show) -> Value {
     let d = app.day.read().unwrap();
-    let slot = d.get(&s.id);
+    let slot = d.of(&s.id, now_ms());
     json!({ "start": slot.map(|x| x.start), "minutes": s.minutes })
 }
 
 /// La personne suivante du conducteur.
 pub fn next(app: &App, s: &Show) -> Option<String> {
     let d = app.day.read().unwrap();
-    day::next(s, &d.get(&s.id)?.order, &app.guide.lock().unwrap().spoke)
+    day::next(s, &d.of(&s.id, now_ms())?.order, &app.guide.lock().unwrap().spoke)
 }
 
 /// La lumière sur la personne, au milieu de son image : `dark`, `bright`, ou bonne (vide) ; None : pas d'image.
@@ -97,9 +106,10 @@ pub fn view(app: &App) -> Value {
     let p = s.and_then(|s| s.people.iter().find(|p| g["who"] == p.id));
     let other = p.and_then(|p| g["tests"][&p.id]["other"].as_str());
     let other = other.and_then(|o| s?.people.iter().find(|p| p.id == o)).map(|p| p.first());
-    let test = p.map(|p| {
-        let cam = c.input(&p.cam).map(|i| &i.name);
-        json!({ "id": p.id, "name": p.name, "role": p.role, "cam": p.cam, "shot": cam, "light": light(app, &p.cam),
+    let test = p.zip(s).map(|(p, s)| {
+        let id = app.shows(s, p);
+        let cam = c.input(&id).map(|i| &i.name);
+        json!({ "id": p.id, "name": p.name, "role": p.role, "cam": id, "shot": cam, "light": light(app, &id),
             "state": g["tests"][&p.id]["state"], "other": other })
     });
     json!({
@@ -117,8 +127,7 @@ pub fn view(app: &App) -> Value {
         "look": look(app),
         "walls": walls::view(app),
         // Qui est assis où, sans leurs noms.
-        "seats": s.map(|s| s.people.iter().map(|p| json!({ "id": p.id, "host": p.host, "remote": p.remote, "cam": p.cam })).collect::<Vec<_>>()),
-        "free": s.map_or(0, |s| s.free.len()),
+        "seats": s.map(|s| s.people.iter().map(|p| json!({ "id": p.id, "host": p.host, "remote": p.remote, "cam": p.cam, "seat": p.seat })).collect::<Vec<_>>()),
     })
 }
 
@@ -167,6 +176,6 @@ mod tests {
     #[test]
     fn a_code_cannot_be_guessed() {
         let (a, b) = (code(), code());
-        assert!(a.len() == 16 && a != b && a.bytes().all(|c| c.is_ascii_alphanumeric()));
+        assert!(a.len() == 8 && a != b && a.bytes().all(|c| c.is_ascii_alphanumeric()));
     }
 }

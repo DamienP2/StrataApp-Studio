@@ -8,14 +8,14 @@ stations = ["outputs"]   # par poste (Core › Postes)
 prep = ["outputs"]       # préparer et passer à l'antenne : deux droits
 
 [requires]
-core = ">=0.5.229, <1"
+core = ">=0.5.233, <1"
 
 [run]
 command = "bin/strata-studio"
 
-# L'écran du plateau (`/e/<code>`) s'ouvre sans session ; un code ne se devine pas.
+# L'écran de contrôle (`/ecran/<studio>-<code>`) s'ouvre sans session ; un code ne se devine pas.
 [relay]
-public = ["/e/", "/assets/", "/theme.js", "/favicon.svg"]
+public = ["/e/", "/ecran/", "/assets/", "/theme.js", "/favicon.svg"]
 
 # La question à reprendre, écrite sur ce serveur (Core › Système › IA).
 [[ai]]
@@ -96,7 +96,7 @@ default = false
 [[rights]]
 id = "studio.computer"
 group = "Pendant l’émission"
-name = "Montrer l’ordinateur"
+name = "Montrer une autre source"
 default = false
 was = ["studio.cut", "studio.run"]
 

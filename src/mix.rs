@@ -218,8 +218,8 @@ pub fn grab(r: &VideoReader, t: u64, v: &Video, raw: &mut Vec<u8>, out: &mut Vec
 /// Le format du programme : celui de la première caméra de l'émission qui a une image.
 fn format(app: &App, mxl: &Mxl, s: &Show) -> Option<Video> {
     // Personne à table : n'importe quelle caméra reliée donne le format.
-    let c = app.config();
-    let l: Vec<String> = app.cams(s).into_iter().chain(c.pictures().map(|i| i.id.clone())).collect();
+    let (c, st) = (app.config(), app.studio());
+    let l: Vec<String> = app.cams(s).into_iter().chain(c.pictures(&st).map(|i| i.id.clone())).collect();
     l.into_iter().find_map(|id| {
         let f = app.feeds.get(&id)?;
         let id = f.source.video.as_deref().and_then(flow_uuid)?;
@@ -350,9 +350,9 @@ pub fn run(app: &Arc<App>) {
             follow.get_mut(id).and_then(|(_, f)| f.reader(&mxl)).is_some_and(|r| grab(r, t, &v, raw, b))
         };
         let on = app.air.lock().unwrap().cam.clone();
-        // L'ordinateur en grand prend la place de la caméra ; à côté, il lui en laisse une.
-        let (doc, pc) = (app.insert.doc(), insert::computer(app).unwrap_or_default());
-        let shown = doc != Doc::Off && picture(&pc, &mut raw, &mut page) && page.len() == frame(&v);
+        // Une source en grand prend la place de la caméra ; à côté, elle lui en laisse une.
+        let (doc, source) = app.insert.doc();
+        let shown = doc != Doc::Off && picture(&source, &mut raw, &mut page) && page.len() == frame(&v);
         if shown && doc == Doc::Full {
             clean.clone_from(&page);
             last_ok = now_ms();
@@ -405,8 +405,8 @@ pub fn run(app: &Arc<App>) {
             f.iter_mut().for_each(|v| *v *= gain);
         }
         if shown && s.sound.is_empty() {
-            // Son ordinateur s'entend quand il se voit.
-            let l = listen(app, &mxl, &mut ears, &pc, from, (to - from) as usize);
+            // Une source s'entend quand elle se voit.
+            let l = listen(app, &mxl, &mut ears, &source, from, (to - from) as usize);
             let side = |i: usize| l.get(i).or(l.first());
             for (i, f) in pcm.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 for (k, o) in f.iter_mut().enumerate() {

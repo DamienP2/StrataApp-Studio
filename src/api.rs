@@ -22,10 +22,10 @@ use crate::{
     bad, blocking, calls,
     core::Hand,
     dests, dress, engine, finish, guide,
-    hub::{Hub, Room},
+    hub::{self, Hub, Room},
     insert, live, mix,
-    model::{clean, Config, Jingle, Person, Show, RECORDS},
-    new_id, now_ms, power, rec, rig, screen, takes,
+    model::{clean, Config, Jingle, Person, Show, Wish, RECORDS},
+    new_id, now_ms, power, rec, screen, takes,
     user::{self, User},
     walls, ApiResult, App,
 };
@@ -46,6 +46,8 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/guide/now", post(improvise))
         .route("/api/guide/test", post(try_out))
         .route("/api/guide/frame", post(frame))
+        .route("/api/guide/show", post(begin))
+        .route("/api/guide/framing", post(framing))
         .route("/api/guide/count", post(count).delete(uncount))
         .route("/api/guide/mark", post(note))
         .route("/api/guide/redo", delete(undo))
@@ -54,7 +56,7 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/shows/{id}/invites/{person}", get(link).delete(uninvite))
         .route("/api/power", post(power))
         .route("/api/auto", post(auto))
-        .route("/api/computer", post(computer))
+        .route("/api/source", post(source))
         .route("/api/jingle", post(jingle))
         .route("/api/lights", post(lights))
         .route("/api/guests/{guest}", post(guest))
@@ -80,6 +82,11 @@ fn hand(me: &User) -> Hand {
     Hand { user: me.id.clone(), station: me.station.clone() }
 }
 
+/// La page qui demande l'état : le Core montre qu'une tablette est là.
+fn seen(s: &App) {
+    s.held.store(now_ms(), Ordering::Relaxed);
+}
+
 async fn me(State(h): State<Arc<Hub>>, Room(s): Room, headers: HeaderMap, me: User) -> Json<Value> {
     let l = h.apps().into_iter().map(|a| a.studio()).map(|x| json!({ "id": x.id, "number": x.number, "name": x.name }));
     Json(json!({
@@ -97,7 +104,7 @@ async fn me(State(h): State<Arc<Hub>>, Room(s): Room, headers: HeaderMap, me: Us
 
 /// Tout ce que montrent les pages, sauf les niveaux et les images.
 fn view(app: &App) -> Value {
-    let c = app.config();
+    let (c, st) = (app.config(), app.studio());
     let a = app.air.lock().unwrap();
     let inputs: Vec<Value> = c
         .inputs
@@ -105,7 +112,8 @@ fn view(app: &App) -> Value {
         .map(|i| {
             let f = app.feeds.get(&i.id);
             let (video, audio) = f.as_ref().map_or((false, false), |f| (f.source.video.is_some(), !f.source.audio.is_empty()));
-            json!({ "id": i.id, "name": i.name, "video": video, "audio": audio, "ok": a.signal.contains(&i.id), "moves": app.heads.online(&i.id), "extra": rig::is_extra(&i.id),
+            json!({ "id": i.id, "name": i.name, "video": video, "audio": audio, "ok": a.signal.contains(&i.id), "moves": app.heads.online(&i.id), "kind": c.kind(&st, i),
+                "follows": app.accounts.follows(&i.id), "follow": app.accounts.following(&i.id).said,
                 "channels": f.map_or(0, |f| f.levels.read().unwrap().len()), "app": i.source.split('/').nth(1).filter(|_| i.source.starts_with("plugin/")) })
         })
         .collect();
@@ -126,8 +134,6 @@ fn view(app: &App) -> Value {
     };
     let all = app.profiles.read().unwrap().clone();
     let v = *app.out.video.lock().unwrap();
-    let st = app.studio();
-    let pc = insert::computer(app);
     // Le mélangeur, sans son adresse ; ses entrées, par ce qu'elles portent.
     let desk = st.mixer.on().then(|| {
         let s = app.desk.seen();
@@ -147,13 +153,13 @@ fn view(app: &App) -> Value {
         "walls": walls::view(app),
         "set": screen::set(app),
         "looks": st.lights.scenes.iter().map(|s| (s.id.clone(), json!(s.looks))).collect::<Map<_, _>>(),
-        "computer": pc.as_ref().map(|id| json!({ "input": id, "ok": app.air.lock().unwrap().signal.contains(id), "linked": c.input(id).is_some_and(|i| !i.source.is_empty()) })),
         "lights": (!st.lights.kind.is_empty()).then(|| json!({ "on": *app.scene.lock().unwrap(), "error": *app.dark.lock().unwrap(),
             "scenes": st.lights.scenes.iter().map(|s| json!({ "id": s.id, "name": s.name })).collect::<Vec<_>>() })),
         "guests": calls::view(app),
         "decks": decks.collect::<Vec<_>>(),
         "store": app.servers.read().unwrap().iter().find(|s| s["id"] == st.store.server.as_str()).map(|s| json!({ "name": s["name"], "dir": st.store.dir })),
         "inputs": inputs,
+        "seats": st.seats(),
         "shows": c.shows.iter().map(|s| json!({ "id": s.id, "name": s.name, "last": s.last, "minutes": s.minutes, "quick": s.quick,
             "people": s.people.iter().map(|p| &p.name).collect::<Vec<_>>(), "cam": s.people.first().map(|p| &p.cam) })).collect::<Vec<_>>(),
         "show": show,
@@ -169,7 +175,7 @@ fn view(app: &App) -> Value {
         "told": *app.told.lock().unwrap(),
         "guide": guide::view(app),
         "next": show.and_then(|s| screen::next(app, s)),
-        "day": *app.day.read().unwrap(),
+        "day": app.day.read().unwrap().plans,
         "known": c.known.iter().take(120).collect::<Vec<_>>(),
         "casts": show.map(|s| dests::casts(app, s).into_iter().map(|d| d.1).collect::<Vec<_>>()),
         "review": takes::review(app),
@@ -192,6 +198,7 @@ struct Since {
 /// L'état, dès qu'il n'est plus celui que la page a (au plus 20 s).
 async fn state(Room(s): Room, _me: User, Query(q): Query<Since>) -> ApiResult<Json<Value>> {
     let t = Instant::now();
+    seen(&s);
     loop {
         let a = s.clone();
         let state = blocking(move || view(&a)).await?;
@@ -302,7 +309,7 @@ fn right(k: &str) -> Option<&'static str> {
     Some(match k {
         "name" => user::SHOWS,
         "people" | "free" | "minutes" | "off" | "rare" | "sound" => user::PEOPLE,
-        "computer" => user::COMPUTER,
+        "sources" => user::SOURCES,
         "jingles" | "screens" => user::JINGLES,
         "lights" => user::LIGHTS,
         "pace" | "manual" => user::PACE,
@@ -321,8 +328,15 @@ fn framed(f: &mut String) {
     }
 }
 
+/// La taille d'un gros plan.
+fn sized(s: &mut String) {
+    if !["tight", "mid", "loose"].contains(&s.as_str()) {
+        s.clear();
+    }
+}
+
 /// Une émission telle qu'elle peut être gardée.
-fn fix(s: &mut Show) -> Result<(), String> {
+fn fix(s: &mut Show, st: &hub::Studio) -> Result<(), String> {
     s.name = clean(&s.name, 60);
     if s.name.is_empty() {
         return Err("a name is needed".into());
@@ -346,15 +360,19 @@ fn fix(s: &mut Show) -> Result<(), String> {
             p.mic = p.cam.clone();
         }
         framed(&mut p.frame);
+        sized(&mut p.size);
     }
-    s.free.iter_mut().for_each(|f| framed(&mut f.frame));
-    s.minutes = s.minutes.clamp(1, 600);
+    for f in &mut s.free {
+        framed(&mut f.frame);
+        sized(&mut f.size);
+    }
+    s.sit(st);
+    // Sans durée prévue : 0.
+    s.minutes = s.minutes.min(600);
+    s.sources.retain(|id, how| id.len() <= 80 && insert::Doc::of(how) != insert::Doc::Off);
     s.copy.dir = takes::clean_dir(&s.copy.dir)?;
     if !["calm", "normal", "fast"].contains(&s.pace.as_str()) {
         s.pace = "normal".into();
-    }
-    if insert::Doc::of(&s.computer) == insert::Doc::Off {
-        s.computer = "full".into();
     }
     for j in &mut s.jingles {
         j.name = clean(&j.name, 60);
@@ -386,6 +404,7 @@ async fn edit(
     }
     let scene = b.get("lights").and_then(|v| v.as_str()).map(str::to_string);
     let jingles = b.contains_key("jingles");
+    let st = s.studio();
     s.change(|c| {
         let x = c.shows.iter_mut().find(|x| x.id == id).ok_or("this is no longer here")?;
         let mut v = serde_json::to_value(&*x).map_err(|e| e.to_string())?;
@@ -401,7 +420,7 @@ async fn edit(
                 true
             })
         });
-        fix(&mut new)?;
+        fix(&mut new, &st)?;
         *x = new;
         Ok(())
     })?;
@@ -437,14 +456,17 @@ async fn auto(Room(s): Room, me: User) -> ApiResult<StatusCode> {
 
 #[derive(Deserialize)]
 struct Show1 {
+    #[serde(default)]
+    id: String,
     /// `full`, `side` ; vide : retiré.
     #[serde(default)]
     how: String,
 }
 
-async fn computer(Room(s): Room, me: User, Json(b): Json<Show1>) -> ApiResult<StatusCode> {
-    me.need_air(&s, user::COMPUTER)?;
-    insert::show(&s, insert::Doc::of(&b.how)).map_err(clash)?;
+/// Une autre source, en grand ou à côté.
+async fn source(Room(s): Room, me: User, Json(b): Json<Show1>) -> ApiResult<StatusCode> {
+    me.need_air(&s, user::SOURCES)?;
+    insert::show(&s, &b.id, insert::Doc::of(&b.how)).map_err(clash)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -562,15 +584,63 @@ async fn try_out(Room(s): Room, me: User, Json(b): Json<Who>) -> ApiResult<Statu
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Move {
+    who: String,
+    cam: String,
     x: f32,
     y: f32,
     zoom: f32,
 }
 
-/// Cadre la personne qui s'essaie.
 async fn frame(Room(s): Room, me: User, Json(b): Json<Move>) -> ApiResult<StatusCode> {
     me.need(user::PEOPLE)?;
-    guide::frame(&s, [b.x, b.y, b.zoom]).map_err(clash)?;
+    guide::frame(&s, &b.who, &b.cam, [b.x, b.y, b.zoom]).map_err(clash)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Une émission du parcours. Vide : `id`, une nouvelle ; `plan`, elle n'est pas dans Newsroom.
+#[derive(Deserialize)]
+struct Begin {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    plan: String,
+    name: String,
+    people: usize,
+    #[serde(default)]
+    minutes: u32,
+    #[serde(default)]
+    sources: std::collections::BTreeMap<String, String>,
+}
+
+async fn begin(Room(s): Room, me: User, Json(b): Json<Begin>) -> ApiResult<Json<Value>> {
+    me.need(user::RUN)?;
+    free(&s)?;
+    let name = clean(&b.name, 60);
+    if name.is_empty() {
+        return Err(bad("a name is needed"));
+    }
+    let mut sources = b.sources;
+    sources.retain(|id, how| id.len() <= 80 && insert::Doc::of(how) != insert::Doc::Off);
+    let w =
+        Wish { id: b.id, name, people: b.people.clamp(1, 16), minutes: b.minutes.min(600), sources, ..Wish::default() };
+    let id = guide::begin(&s, &b.plan, w)?;
+    s.dests.wake.ring();
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Le cadre d'une personne : au doigt, ou la caméra la suit.
+#[derive(Deserialize)]
+struct Framing {
+    who: String,
+    auto: bool,
+    #[serde(default)]
+    size: String,
+}
+
+async fn framing(Room(s): Room, me: User, Json(mut b): Json<Framing>) -> ApiResult<StatusCode> {
+    me.need(user::PEOPLE)?;
+    sized(&mut b.size);
+    guide::framing(&s, &b.who, b.auto, &b.size)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -718,19 +788,16 @@ async fn uninvite(Room(s): Room, me: User, Path((id, p)): Path<(String, String)>
     .await?
 }
 
-async fn address(Room(s): Room, me: User) -> ApiResult<Json<Value>> {
+async fn address(State(h): State<Arc<Hub>>, Room(s): Room, me: User) -> ApiResult<Json<Value>> {
     me.need(user::SETUP)?;
-    Ok(Json(json!({ "path": format!("/e/{}", s.config().screen), "still": mix::still(&s.data_dir).is_file() })))
+    Ok(Json(json!({ "path": s.door(&h.slug(&s)), "still": mix::still(&s.data_dir).is_file() })))
 }
 
 /// Une nouvelle adresse : l'ancienne ne marche plus.
-async fn readdress(Room(s): Room, me: User) -> ApiResult<Json<Value>> {
+async fn readdress(h: State<Arc<Hub>>, Room(s): Room, me: User) -> ApiResult<Json<Value>> {
     me.need(user::SETUP)?;
-    s.change(|c| {
-        c.screen = screen::code();
-        Ok(())
-    })?;
-    address(Room(s), me).await
+    screen::renew(&s)?;
+    address(h, Room(s), me).await
 }
 
 async fn still(Room(s): Room, _me: User, r: Request) -> Response {
@@ -899,9 +966,10 @@ mod tests {
             record: vec!["pgm".into(), "?".into()],
             ..Show::default()
         };
-        fix(&mut s).unwrap();
+        let st = hub::Studio::home();
+        fix(&mut s, &st).unwrap();
         assert_eq!((s.people[0].name.as_str(), s.people[0].mic.as_str(), s.pace.as_str()), ("Ann Lee", "c", "normal"));
         assert_eq!(s.record, ["pgm"]);
-        assert!(!s.people[0].id.is_empty() && fix(&mut Show::default()).is_err());
+        assert!(!s.people[0].id.is_empty() && fix(&mut Show::default(), &st).is_err());
     }
 }

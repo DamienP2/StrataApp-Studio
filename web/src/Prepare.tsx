@@ -6,7 +6,7 @@ import { api, here, report, upload } from './api';
 import { Browse, KIND, kinds, take, type Item } from './Media';
 import type { Props } from './App';
 import { Box, Face, Mood, Picture, Vu, first, frames, hasPicture, named, short, short2 } from './bits';
-import type { Dress, Jingle, Kind, Person, Show, State } from './types';
+import type { Dress, How, Jingle, Kind, Person, Show, State } from './types';
 import { day } from './util';
 
 const NEW: Person = { id: '', name: '', role: '', host: false, remote: false, cam: '', mic: '', channel: 0, invite: '' };
@@ -14,8 +14,8 @@ const NEW: Person = { id: '', name: '', role: '', host: false, remote: false, ca
 function PersonDialog({ w, s, p, save, onClose }: { w: State; s: Show; p: Person; save: (l: Person[]) => Promise<boolean>; onClose: () => void }) {
   const [v, setV] = useState(p);
   const set = (b: Partial<Person>) => setV((x) => ({ ...x, ...b }));
-  const cams = w.inputs.filter((i) => i.video && !i.extra && i.app !== 'graphics');
-  const mics = w.inputs.filter((i) => i.audio && !i.extra);
+  const cams = w.inputs.filter((i) => i.video && (i.id === v.cam || (v.remote ? i.kind === 'call' || i.kind === 'source' : i.kind === 'camera')));
+  const mics = w.inputs.filter((i) => i.audio && i.kind !== 'return');
   const src = v.remote ? w.inputs.find((i) => i.id === v.cam)?.name : '';
   const done = async () => {
     if (!v.name.trim()) return;
@@ -35,7 +35,7 @@ function PersonDialog({ w, s, p, save, onClose }: { w: State; s: Show; p: Person
           <div className="fl"><span>Source</span><Dropdown value={v.cam} placeholder="Choisir une source" options={cams.filter((i) => i.audio).map((i) => ({ value: i.id, label: i.name }))} onChange={(cam) => set({ cam })} />{src && !v.name && <button type="button" className="btn sm" onClick={() => set({ name: src })}>Reprendre « {src} »</button>}</div>
         ) : (
           <>
-            <div className="fl"><span>Caméra</span><Dropdown value={v.cam} options={[{ value: '', label: 'Aucune : vue sur le plan large' }, ...cams.map((i) => ({ value: i.id, label: i.name }))]} onChange={(cam) => set({ cam })} /></div>
+            <div className="fl"><span>Caméra</span><Dropdown value={v.cam} options={[{ value: '', label: 'Aucune : vue sur le plan large' }, ...cams.map((i) => ({ value: i.id, label: i.name }))]} onChange={(cam) => set({ cam, frame: '', auto: false })} /></div>
             <div className="fl"><span>Micro</span><div className={v.mic ? 'duo' : 'one'}><Dropdown value={v.mic} options={[{ value: '', label: 'Aucun' }, ...mics.map((i) => ({ value: i.id, label: i.name }))]} onChange={(mic) => set({ mic, channel: 0 })} />{v.mic && <Dropdown value={String(v.channel)} options={['Tous les canaux', ...Array.from({ length: 8 }, (_, i) => `Canal ${i + 1}`)].map((label, i) => ({ value: String(i), label }))} onChange={(c) => set({ channel: +c })} />}</div>{v.mic && <Vu input={v.mic} channel={v.channel} />}</div>
           </>
         )}
@@ -70,7 +70,7 @@ function DressDialog({ w, s, onClose }: { w: State; s: Show; onClose: () => void
     <Modal title="Habillage" onClose={onClose} onSubmit={save} footer={<><span className="sp" /><button type="button" className="btn" onClick={onClose}>Annuler</button><button type="button" className="btn pri" onClick={save}>Enregistrer</button></>}>
       <div className="mdl">
         <div className="fl"><span>Image de Graphics</span>{src.length ? <Dropdown value={v.input} options={[{ value: '', label: 'Aucune' }, ...src.map((i) => ({ value: i.id, label: i.name }))]} onChange={(input) => setV({ ...v, input })} /> : <span className="muted">À relier à Studio dans le Routage</span>}</div>
-        <div className="fl"><span>Bandeau des noms</span>{items === null ? <span className="muted">Lecture de Graphics…</span> : items.length ? <Dropdown value={v.item} options={[{ value: '', label: 'Aucun' }, ...items.map((i) => ({ value: i.id, label: i.name }))]} onChange={(item) => setV({ ...v, item, names: !!item })} /> : <span className="muted">{error ? 'Graphics ne répond pas, ou n’est pas ouvert à ton groupe' : 'Aucun habillage avec un texte dans les projets chargés'}</span>}</div>
+        <div className="fl"><span>Bandeau des noms</span>{items === null ? <span className="muted">Lecture de Graphics…</span> : items.length ? <Dropdown value={v.item} options={[{ value: '', label: 'Aucun' }, ...items.map((i) => ({ value: i.id, label: i.name }))]} onChange={(item) => setV({ ...v, item, names: !!item })} /> : <span className="muted">{error ? 'Graphics ne répond pas, ou n’est pas ouvert à votre groupe' : 'Aucun habillage avec un texte dans les projets chargés'}</span>}</div>
       </div>
     </Modal>
   );
@@ -220,11 +220,11 @@ export function Prepare({ w, can, airs, run }: Props) {
   const set = (b: Partial<Show>) => api('PATCH', `/api/shows/${s.id}`, b).then(() => true, (e) => (report(e), false));
   const flip = (l: string[], x: string) => (l.includes(x) ? l.filter((y) => y !== x) : [...l, x]);
   const place = can('studio.people');
-  const pc = w.computer;
+  const more = w.inputs.filter((i) => i.kind === 'source' && i.video && !s.people.some((p) => p.cam === i.id));
   const add = (e: React.MouseEvent) => openContextMenu(e, [{ label: 'Au plateau', icon: <Users size={16} />, onClick: () => setPerson(NEW) }, { label: 'À distance', icon: <Phone size={16} />, onClick: () => setPerson({ ...NEW, remote: true }) }]);
   const often = (cam: string, v: Often) => void set({ off: v === 'never' ? [...s.off.filter((x) => x !== cam), cam] : s.off.filter((x) => x !== cam), rare: v === 'rare' ? [...s.rare.filter((x) => x !== cam), cam] : s.rare.filter((x) => x !== cam) });
   // Un canal de Call sans invité n'est pas une caméra.
-  const cams = w.inputs.filter((i) => i.video && !i.extra && i.app !== 'graphics' && (i.app !== 'call' || s.people.some((p) => p.cam === i.id)));
+  const cams = w.inputs.filter((i) => i.video && (i.kind === 'camera' || s.people.some((p) => p.cam === i.id)));
   const used = w.cams ?? [];
   const dark = used.filter((c) => !hasPicture(w, c));
   const mics = s.people.filter((p) => p.mic);
@@ -237,7 +237,7 @@ export function Prepare({ w, can, airs, run }: Props) {
     [n(used.length, 'caméra'), !used.length ? 'À relier dans le Routage' : dark.length ? `Pas d’image : ${dark.map((c) => named(w, c)).join(', ')}` : 'Prêtes', used.length > 0 && !dark.length],
     [n(mics.length, 'micro'), deaf.length ? `Sans micro : ${deaf.map(first).join(', ')}` : mics.length ? 'Prêts' : 'Personne à table', mics.length > 0 && !deaf.length],
     ...(w.mixer ? [[w.mixer.name || 'Mélangeur', w.mixer.online ? 'Répond' : w.mixer.error || 'Ne répond pas', w.mixer.online] as [string, string, boolean]] : []),
-    ...(pc?.linked ? [['Ordinateur', pc.ok ? 'Prêt' : 'Pas d’image', pc.ok] as [string, string, boolean]] : []),
+    ...more.filter((i) => s.sources[i.id]).map((i) => [short(w, i), i.ok ? 'Prête' : 'Pas d’image', i.ok] as [string, string, boolean]),
     ...(w.lights ? [['Lumières', w.lights.error || 'Prêtes', !w.lights.error] as [string, string, boolean]] : []),
     ...w.decks.map((d) => [d.name, d.online ? d.error || 'Répond' : d.error || 'Ne répond pas', d.online && !d.error] as [string, string, boolean]),
     ...(s.dress.on ? [['Habillage', gfx ? (gfx.ok ? 'Prêt' : 'Pas de signal') : 'Non relié', !!gfx?.ok] as [string, string, boolean]] : []),
@@ -254,10 +254,10 @@ export function Prepare({ w, can, airs, run }: Props) {
             <Box t="Autour de la table" r={place && <button type="button" className="btn sm" onClick={add}><Plus size={13} />Personne</button>}>
               {s.people.length ? <div className="tb4">{s.people.map((p) => <button key={p.id} type="button" disabled={!place} onClick={() => setPerson(p)}><Face s={s} p={p} z={46} /><b>{p.name}</b><small>{p.remote ? ['À distance', named(w, p.cam)].filter(Boolean).join(', ') : named(w, p.cam) || 'Plan large'}</small></button>)}</div> : <p className="muted pad">Personne</p>}
             </Box>
-            <Box t="Caméras" r={<small>{s.sound ? `Son : ${named(w, s.sound)}` : 'Son : micros mélangés'}{place && <button type="button" className="ib" title="Choisir le son de l’émission" aria-label="Choisir le son de l’émission" onClick={(e) => openContextMenu(e, [{ label: 'Micros mélangés', disabled: !s.sound, onClick: () => void set({ sound: '' }) }, 'sep', ...w.inputs.filter((i) => i.audio && !i.extra).map((i) => ({ label: i.name, disabled: i.id === s.sound, onClick: () => void set({ sound: i.id }) }))])}><ChevronDown size={14} /></button>}</small>}>
+            <Box t="Caméras" r={<small>{s.sound ? `Son : ${named(w, s.sound)}` : 'Son : micros mélangés'}{place && <button type="button" className="ib" title="Choisir le son de l’émission" aria-label="Choisir le son de l’émission" onClick={(e) => openContextMenu(e, [{ label: 'Micros mélangés', disabled: !s.sound, onClick: () => void set({ sound: '' }) }, 'sep', ...w.inputs.filter((i) => i.audio && i.kind !== 'return').map((i) => ({ label: i.name, disabled: i.id === s.sound, onClick: () => void set({ sound: i.id }) }))])}><ChevronDown size={14} /></button>}</small>}>
               {cams.length ? <div className="frq">{cams.map((i) => <div key={i.id}><span className="th"><Picture id={i.id} ok={i.ok} /></span><span><b>{short(w, i)}</b><small>{frames(s, i.id)}</small></span><fieldset disabled={!place}><Segmented<Often> value={s.off.includes(i.id) ? 'never' : s.rare.includes(i.id) ? 'rare' : 'often'} onChange={(v) => often(i.id, v)} options={OFTEN} /></fieldset></div>)}</div> : <p className="muted pad">À relier à Studio dans le Routage</p>}
             </Box>
-            {pc && <Box t="Ordinateur"><div className="frq"><div><span className="th"><Picture id={pc.input} ok={pc.ok} /></span><span><b>Ordinateur</b><small>{pc.linked ? (pc.ok ? 'Relié' : 'Pas d’image') : 'À relier à Studio dans le Routage'}</small></span><fieldset disabled={!place}><Segmented<'full' | 'side'> value={s.computer || 'full'} onChange={(computer) => void set({ computer })} options={[{ value: 'full', label: 'En grand' }, { value: 'side', label: 'À côté' }]} /></fieldset></div></div></Box>}
+            {more.length > 0 && <Box t="Autres sources"><div className="frq">{more.map((i) => <div key={i.id}><span className="th"><Picture id={i.id} ok={i.ok} /></span><span><b>{short(w, i)}</b><small>{!s.sources[i.id] ? 'Pas dans l’émission' : i.ok ? 'Dans l’émission' : 'Pas d’image'}</small></span><fieldset disabled={!place}><Segmented<How | ''> value={s.sources[i.id] ?? ''} onChange={(how) => { const { [i.id]: _, ...l } = s.sources; void set({ sources: how ? { ...l, [i.id]: how } : l }); }} options={[{ value: '', label: 'Sans' }, { value: 'full', label: 'En grand' }, { value: 'side', label: 'À côté' }]} /></fieldset></div>)}</div></Box>}
           </div>
           <div className="colr">
             <Medias w={w} s={s} may={can('studio.jingles')} set={set} />

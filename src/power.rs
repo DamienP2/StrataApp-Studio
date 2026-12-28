@@ -291,7 +291,7 @@ pub fn off(app: &App) -> Result<(), String> {
     }
     app.insert.stop();
     app.walls.clear();
-    app.insert.show(insert::Doc::Off);
+    app.insert.hide();
     app.guide.lock().unwrap().who.clear();
     app.set_lit(false);
     let st = app.studio();
