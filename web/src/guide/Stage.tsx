@@ -1,9 +1,10 @@
-// L'écran de retour (`/e/<code>`), en 1920 × 1080 mis à l'échelle : la consigne, le décompte, le programme plein écran
+// L'écran de contrôle (`/e/<code>`), en 1920 × 1080 mis à l'échelle : la consigne, le décompte, le programme plein écran
 // et le temps. `src/retour.rs` dessine la même chose pour une sortie du serveur.
 import { useEffect, useState } from 'react';
 import { Check, RotateCcw } from 'lucide-react';
 import { connect } from '../live';
-import type { Redo, Tried } from '../types';
+import type { Power, Redo, Tried } from '../types';
+import { Lines, Mark } from './Power';
 import { hm, now, setClock, useNow } from '../util';
 import { Eye, Level, again, asks, first, mmss, useAwake } from './parts';
 import './guide.css';
@@ -12,7 +13,9 @@ interface Seen {
   name: string | null;
   when: { start: number | null; minutes: number } | null;
   roll: { at: number; live: boolean } | null;
-  test: { id: string; name: string; cam: string; state: Tried; other: string | null } | null;
+  power: Power;
+  off: boolean;
+  test: { id: string; name: string; role: string; cam: string; shot: string | null; light: '' | 'dark' | 'bright' | null; state: Tried; other: string | null } | null;
   count: { at: number; live: boolean } | null;
   redo: Redo | null;
   hold: boolean;
@@ -56,10 +59,20 @@ function Face({ s }: { s: Seen }) {
     );
   }
   if (s.test) {
-    const { id, name, cam, state } = s.test;
+    const { id, name, role, cam, shot, state } = s.test;
     const [warn, ask] = asks(name, state, s.test.other ?? '');
-    return <div className="plx"><Eye id={cam} big /><div className="shade" /><div className="pask"><span className={warn ? 'warn' : ''}>{warn || name}</span><h1>{state === 'ok' ? `C’est bon, merci ${first(name)}` : ask}</h1><Level id={id} good={state === 'ok'} /></div></div>;
+    const image = s.test.light !== null;
+    const dim = s.test.light === 'dark' ? 'Il manque de lumière' : s.test.light === 'bright' ? 'Il y a trop de lumière' : '';
+    const say = warn || dim || (state === 'ok' ? `C’est bon, merci ${first(name)}` : ask);
+    const mic = state === 'ok' ? 'ok' : ['wait', 'dark'].includes(state) ? '' : 'warn';
+    return (
+      <div className="plx pst"><div className="big1"><Eye id={cam} ok={image} big /><svg viewBox="0 0 1600 900"><path d="M533 0V900M1067 0V900M0 300H1600M0 600H1600" /></svg>{shot && <span>{shot}</span>}</div>
+        <aside><small>{role}</small><h1>{name}</h1><div className="ck1">{([['Cadre', image ? 'ok' : 'warn'], ['Lumière', image && !dim ? 'ok' : 'warn'], ['Micro', mic]] as const).map(([a, k]) => <div key={a} className={k === 'warn' ? 'ko' : ''}><Mark s={k} z={40} /><b>{a}</b></div>)}</div><p className={warn || dim ? 'warn' : state === 'ok' ? 'ok' : ''}>{say}</p></aside>
+        <Level id={id} good={state === 'ok'} /></div>
+    );
   }
+  if (s.power.mode === 'starting' || s.power.mode === 'ending') return <div className="plx pon"><Eye id="pgm" soft c="far" /><h1>{s.power.mode === 'starting' ? 'Le studio s’allume' : 'Le studio se remet en état'}</h1><div className="pgr"><Lines l={s.power.rows} z={46} /></div></div>;
+  if (s.power.mode === 'off' && s.off) return <div className="plx" />;
   if (s.ended && t - s.ended < 60_000) return <div className="plx cen"><Eye id="pgm" soft c="far" /><div className="okc"><Check size={120} strokeWidth={1.5} /></div><h1>C’est tourné, merci</h1><span>Vous n’êtes plus enregistrés</span></div>;
   return <div className="plx cen idle"><Eye id="pgm" soft c="far" /><b>{hm(t)}</b><h1>{s.name ?? 'Studio'}</h1>{s.when?.start && s.when.start > t && <span>À {hm(s.when.start)}</span>}</div>;
 }

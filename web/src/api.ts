@@ -54,6 +54,17 @@ export function follow(on: (s: State) => void, up: (ok: boolean) => void): () =>
   return () => stop.abort();
 }
 
+/** Envoie un fichier tel quel ; `on` : où il en est, en pour cent. */
+export const upload = (path: string, f: File, on: (n: number) => void) =>
+  new Promise<void>((ok, no) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', here(path));
+    x.upload.onprogress = (e) => e.lengthComputable && on(Math.round((e.loaded / e.total) * 100));
+    x.onload = () => (x.status < 300 ? ok() : no(new Error(x.responseText || String(x.status))));
+    x.onerror = () => no(new Error('the server does not answer'));
+    x.send(f);
+  });
+
 const FR: Record<string, string> = {
   'the server does not answer': 'Le serveur ne répond pas',
   'you are not allowed to do this': 'Pas permis',
@@ -86,6 +97,12 @@ const FR: Record<string, string> = {
   'nothing is left of the show': 'Il ne reste rien de l’émission : remets un passage',
   'the film could not be made': 'La fabrication a échoué',
   'this is not a PNG or a JPEG picture': 'Choisis une image PNG ou JPEG',
+  'this studio has no computer': 'Ce studio n’a pas d’ordinateur',
+  'the computer has no picture': 'L’ordinateur n’a pas d’image',
+  'no lights are set': 'Aucune ambiance réglée dans ce studio',
+  'a jingle lasts ten minutes at most': 'Dix minutes au plus pour un jingle',
+  'this is not a video or a sound': 'Choisis une vidéo ou un son',
+  'this file is too big': 'Fichier trop gros',
   stopped: 'Studio s’est arrêté pendant la fabrication',
   'the settings cannot be written': 'Réglages non enregistrés',
 };

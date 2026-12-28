@@ -1,4 +1,4 @@
-//! L'écran de retour (`/e/<code>`) : sans session, à une adresse qui ne se devine pas. Il ne montre que ce que le
+//! L'écran de contrôle (`/e/<code>`) : sans session, à une adresse qui ne se devine pas. Il ne montre que ce que le
 //! plateau voit déjà : le retour, l'essai, le décompte, la question à reprendre, le temps restant.
 use std::sync::{atomic::Ordering, Arc};
 
@@ -11,7 +11,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-use crate::{blocking, day, dests, guide, hub::Hub, live, model::Show, now_ms, ApiResult, App};
+use crate::{blocking, day, dests, guide, hub::Hub, live, model::Show, now_ms, power, ApiResult, App};
 
 pub fn routes() -> Router<Arc<Hub>> {
     Router::new().route("/e/api/{code}/state", get(state)).route("/e/api/{code}/live", get(open))
@@ -57,6 +57,34 @@ pub fn next(app: &App, s: &Show) -> Option<String> {
     day::next(s, &d.get(&s.id)?.order, &app.guide.lock().unwrap().spoke)
 }
 
+/// La lumière sur la personne, au milieu de son image : `dark`, `bright`, ou bonne (vide) ; None : pas d'image.
+fn light(app: &App, cam: &str) -> Option<&'static str> {
+    let f = app.feeds.get(cam)?;
+    f.show();
+    let p = f.latest()?;
+    app.air.lock().unwrap().signal.contains(cam).then_some(())?;
+    // Le niveau quart : quatre fois moins de points dans les deux sens (deux fois de moins en hauteur pour une trame).
+    let (w, l) = (p.w / 4, &p.levels[2]);
+    let h = l.len() / (w * 2).max(1);
+    let (mut n, mut sum) = (0u64, 0u64);
+    for y in h / 6..h * 2 / 3 {
+        for x in w * 3 / 8..w * 5 / 8 {
+            sum += *l.get((y * w + x) * 2 + 1)? as u64;
+            n += 1;
+        }
+    }
+    Some(judge(sum / n.max(1)))
+}
+
+/// Une luminance moyenne (16 à 235) : un visage bien éclairé, clair ou foncé, reste loin des deux bouts.
+fn judge(y: u64) -> &'static str {
+    match y {
+        0..=34 => "dark",
+        206.. => "bright",
+        _ => "",
+    }
+}
+
 /// Ce que montre l'écran : la page, et l'image de la sortie du serveur ([`crate::retour`]).
 pub fn view(app: &App) -> Value {
     let c = app.config();
@@ -66,10 +94,15 @@ pub fn view(app: &App) -> Value {
     let p = s.and_then(|s| s.people.iter().find(|p| g["who"] == p.id));
     let other = p.and_then(|p| g["tests"][&p.id]["other"].as_str());
     let other = other.and_then(|o| s?.people.iter().find(|p| p.id == o)).map(|p| p.first());
-    let test = p.map(
-        |p| json!({ "id": p.id, "name": p.name, "cam": p.cam, "state": g["tests"][&p.id]["state"], "other": other }),
-    );
+    let test = p.map(|p| {
+        let cam = c.input(&p.cam).map(|i| &i.name);
+        json!({ "id": p.id, "name": p.name, "role": p.role, "cam": p.cam, "shot": cam, "light": light(app, &p.cam),
+            "state": g["tests"][&p.id]["state"], "other": other })
+    });
     json!({
+        "power": power::view(app),
+        "studio": app.studio().name,
+        "off": app.studio().power.off.screen == "off",
         "name": s.map(|s| &s.name),
         "when": s.map(|s| times(app, s)),
         "roll": roll,

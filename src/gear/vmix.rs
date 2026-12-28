@@ -48,6 +48,7 @@ fn read(x: &str, desk: &Desk) -> Option<u32> {
     desk.note(|s| {
         s.detail = ["vMix", &version, edition].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join(" ");
         s.recording = inside(x, "recording").map(|r| r == "True");
+        s.preview = inside(x, "preview").and_then(|n| n.parse().ok());
         (s.inputs, s.online) = (l, true);
     });
     inside(x, "active")?.parse().ok()
@@ -124,6 +125,7 @@ pub fn run(address: &str, desk: &Desk, stay: &dyn Fn() -> bool) -> Result<(), St
                         desk.program(n);
                     }
                 }
+                ["ACTS", "OK", "InputPreview", n, "1"] => desk.note(|s| s.preview = n.parse().ok()),
                 ["FUNCTION", "ER", ..] => tracing::warn!("WARN vMix refused: {line}"),
                 _ => {}
             }

@@ -317,6 +317,11 @@ impl Heads {
         });
     }
 
+    /// Revient à sa position de départ.
+    pub fn home(&self, id: &str) {
+        self.with(id, |h| h.queue.push_back((Kind::Act, vec![0x81, 0x01, 0x06, 0x04, 0xFF])));
+    }
+
     /// Allumée ou en veille ; None : elle ne le dit pas.
     pub fn awake(&self, id: &str) -> Option<bool> {
         self.with(id, |h| h.awake.filter(|_| h.online())).flatten()

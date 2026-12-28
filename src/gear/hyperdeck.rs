@@ -3,14 +3,16 @@ use std::{
     collections::HashMap,
     io::{Read, Write},
     net::TcpStream,
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use super::{at, Desk, Order};
+use super::{at, ftp::Ftp, Desk, Order};
 use crate::{hub::Recorder, App};
 
 const PORT: u16 = 9993;
+const FILES: u16 = 21;
 const ASK: Duration = Duration::from_secs(2);
 const LOST: Duration = Duration::from_secs(8);
 
@@ -172,6 +174,39 @@ fn keep(app: &Arc<App>, r: Recorder, desk: Arc<Desk>) {
 }
 
 /// Un fil par HyperDeck réglé.
+fn files(r: &Recorder) -> Result<Ftp, String> {
+    // Le port de l'adresse est celui des commandes.
+    let host = r.address.rsplit_once(':').map_or(r.address.as_str(), |a| a.0);
+    let to = at(host, FILES)?;
+    let (user, password) = if r.user.is_empty() { ("anonymous", "anonymous") } else { (&*r.user, &*r.password) };
+    Ftp::open(to.ip(), to.port(), user, password)
+}
+
+/// Ses fichiers dont le nom commence ainsi, sur tous ses disques : le chemin et la taille.
+pub fn clips(r: &Recorder, start: &str) -> Result<Vec<(String, u64)>, String> {
+    let mut f = files(r)?;
+    let mut l = vec![];
+    let mut look = vec![(String::new(), 0)];
+    while let Some((dir, deep)) = look.pop() {
+        for i in f.list(&format!("{dir}/"))? {
+            let path = format!("{dir}/{}", i.name);
+            if i.dir && deep < 2 {
+                look.push((path, deep + 1));
+            } else if !i.dir && i.name.starts_with(start) {
+                l.push((path, i.size));
+            }
+        }
+    }
+    l.sort();
+    Ok(l)
+}
+
+/// Copie un de ses fichiers ici ; `step` voit passer les octets et peut arrêter.
+pub fn bring(r: &Recorder, path: &str, to: &Path, step: &mut dyn FnMut(u64) -> bool) -> Result<u64, String> {
+    let mut o = std::fs::File::create(to).map_err(|e| e.to_string())?;
+    files(r)?.get(path, &mut o, step)
+}
+
 pub fn follow(app: &Arc<App>) {
     let mut had: Vec<Recorder> = vec![];
     while !app.gone() {

@@ -1,11 +1,11 @@
 // Préparer : qui est à table et avec quelle caméra, ce qui s'enregistre et se diffuse ; puis vérifier et lancer.
-import { useEffect, useState } from 'react';
-import { Dropdown, Modal, Switch, confirmDialog, openContextMenu, promptDialog, type MenuEntry } from '@strata/ui';
-import { Check, ChevronDown, Clapperboard, Layers, Mic, Pencil, Play, Plus, Server, Trash2, TriangleAlert } from 'lucide-react';
-import { api, report } from './api';
+import { useEffect, useRef, useState } from 'react';
+import { Dropdown, Modal, Segmented, Switch, confirmDialog, openContextMenu, promptDialog, type MenuEntry } from '@strata/ui';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Clapperboard, EllipsisVertical, Film, Layers, Mic, MicOff, Music, Pencil, Phone, Play, Plus, Server, Trash2, TriangleAlert, Users } from 'lucide-react';
+import { api, report, upload } from './api';
 import type { Props } from './App';
-import { Box, Face, Picture, Vu, first, frames, hasPicture, named, short } from './bits';
-import type { Dress, Person, Show, State } from './types';
+import { Box, Face, Mood, Picture, Vu, first, frames, hasPicture, named, short, short2 } from './bits';
+import type { Dress, Jingle, Person, Show, State } from './types';
 import { day } from './util';
 
 const NEW: Person = { id: '', name: '', role: '', host: false, remote: false, cam: '', mic: '', channel: 0, invite: '' };
@@ -13,8 +13,8 @@ const NEW: Person = { id: '', name: '', role: '', host: false, remote: false, ca
 function PersonDialog({ w, s, p, save, onClose }: { w: State; s: Show; p: Person; save: (l: Person[]) => Promise<boolean>; onClose: () => void }) {
   const [v, setV] = useState(p);
   const set = (b: Partial<Person>) => setV((x) => ({ ...x, ...b }));
-  const cams = w.inputs.filter((i) => i.video && i.app !== 'graphics');
-  const mics = w.inputs.filter((i) => i.audio);
+  const cams = w.inputs.filter((i) => i.video && !i.extra && i.app !== 'graphics');
+  const mics = w.inputs.filter((i) => i.audio && !i.extra);
   const src = v.remote ? w.inputs.find((i) => i.id === v.cam)?.name : '';
   const done = async () => {
     if (!v.name.trim()) return;
@@ -92,13 +92,47 @@ function CopyDialog({ w, s, onClose }: { w: State; s: Show; onClose: () => void 
 
 const Chip = ({ on, off, icon, title, onClick, children }: { on?: boolean; off?: boolean; icon?: React.ReactNode; title?: string; onClick: () => void; children: React.ReactNode }) => <button type="button" className={`chp${on ? ' on' : ''}`} aria-pressed={!!on} disabled={off} title={title} onClick={onClick}>{icon ?? (on ? <Check size={14} /> : <Plus size={14} />)}<span>{children}</span></button>;
 
-const RECORD = [['pgm', 'Émission finie'], ['clean', 'Sans habillage'], ['cams', 'Chaque caméra'], ['mics', 'Chaque micro'], ['vertical', 'Version 9:16']] as const;
+const RECORD = [['pgm', 'PGM'], ['mp3', 'MP3'], ['clean', 'CLEAN'], ['cams', 'Chaque caméra'], ['mics', 'Chaque micro'], ['vertical', 'Version 9:16']] as const;
 
-/** Les places autour de la table : la première en haut. */
-const seat = (i: number, n: number) => {
-  const a = -Math.PI / 2 + (i / n) * 2 * Math.PI;
-  return { left: `${50 + 35 * Math.cos(a)}%`, top: `${50 + 36 * Math.sin(a)}%` };
-};
+type Often = 'often' | 'rare' | 'never';
+const OFTEN: { value: Often; label: string }[] = [{ value: 'often', label: 'Souvent' }, { value: 'rare', label: 'Parfois' }, { value: 'never', label: 'Jamais' }];
+
+/** Les jingles de l'émission : un fichier chacun, et les micros coupés ou non pendant qu'il passe. */
+function Jingles({ s, may, set }: { s: Show; may: boolean; set: (b: Partial<Show>) => Promise<boolean> }) {
+  const [busy, setBusy] = useState<number | null>(null);
+  const pick = useRef<HTMLInputElement>(null);
+  const send = async (l: File[]) => {
+    try {
+      for (const f of l) {
+        setBusy(0);
+        await upload(`/api/shows/${s.id}/jingles?name=${encodeURIComponent(f.name.replace(/\.[^.]+$/, ''))}`, f, setBusy);
+      }
+    } catch (e) {
+      report(e);
+    }
+    setBusy(null);
+  };
+  const put = (id: string, b: Partial<Jingle>) => void set({ jingles: s.jingles.map((j) => (j.id === id ? { ...j, ...b } : j)) });
+  const move = (i: number, d: number) => {
+    const l = [...s.jingles];
+    [l[i], l[i + d]] = [l[i + d], l[i]];
+    void set({ jingles: l });
+  };
+  const more = (j: Jingle, i: number) => (e: React.MouseEvent) =>
+    openContextMenu(e, [
+      { label: 'Renommer', icon: <Pencil size={16} />, onClick: () => void promptDialog({ title: 'Renommer le jingle', label: 'Nom', value: j.name, confirm: 'Renommer' }).then((n) => n?.trim() && put(j.id, { name: n })) },
+      { label: 'Monter', icon: <ArrowUp size={16} />, disabled: !i, onClick: () => move(i, -1) },
+      { label: 'Descendre', icon: <ArrowDown size={16} />, disabled: i === s.jingles.length - 1, onClick: () => move(i, 1) },
+      'sep',
+      { label: 'Supprimer', icon: <Trash2 size={16} />, danger: true, onClick: () => void confirmDialog({ title: `Supprimer ${j.name} ?`, confirm: 'Supprimer', danger: true }).then((ok) => ok && set({ jingles: s.jingles.filter((x) => x.id !== j.id) })) },
+    ]);
+  return (
+    <Box t="Jingles" r={may && <button type="button" className="btn sm" disabled={busy !== null} onClick={() => pick.current?.click()}>{busy === null ? <><Plus size={13} />Jingle</> : busy < 100 ? `Envoi ${busy} %` : 'Lecture…'}</button>}>
+      <input ref={pick} type="file" accept="video/*,audio/*" multiple hidden onChange={(e) => (void send([...(e.target.files ?? [])]), (e.target.value = ''))} />
+      {s.jingles.length ? <div className="jl">{s.jingles.map((j, i) => <div key={j.id}><i>{j.video ? <Film size={16} /> : <Music size={16} />}</i><b title={j.name}>{j.name}</b><small>{short2(j.ms)}</small><button type="button" className={`mt${j.mute ? ' on' : ''}`} disabled={!may} title={j.mute ? 'Laisser les micros ouverts' : 'Couper les micros pendant ce jingle'} onClick={() => put(j.id, { mute: !j.mute })}>{j.mute ? <MicOff size={14} /> : <Mic size={14} />}{j.mute ? 'Coupe les micros' : 'Micros ouverts'}</button>{may && <button type="button" className="ib" title="Plus" aria-label={`Plus, ${j.name}`} onClick={more(j, i)}><EllipsisVertical size={15} /></button>}</div>)}</div> : <p className="muted pad">Aucun</p>}
+    </Box>
+  );
+}
 
 function Test({ w, s }: { w: State; s: Show }) {
   const l = s.people.filter((p) => p.mic || p.cam);
@@ -149,10 +183,12 @@ export function Prepare({ w, can, airs, run }: Props) {
   );
   const set = (b: Partial<Show>) => api('PATCH', `/api/shows/${s.id}`, b).then(() => true, (e) => (report(e), false));
   const flip = (l: string[], x: string) => (l.includes(x) ? l.filter((y) => y !== x) : [...l, x]);
-  const [table, away] = [s.people.filter((p) => !p.remote), s.people.filter((p) => p.remote)];
   const place = can('studio.people');
-  const seats = table.length + (place ? 1 : 0);
-  const cams = w.inputs.filter((i) => i.video && i.app !== 'graphics');
+  const pc = w.computer;
+  const add = (e: React.MouseEvent) => openContextMenu(e, [{ label: 'Au plateau', icon: <Users size={16} />, onClick: () => setPerson(NEW) }, { label: 'À distance', icon: <Phone size={16} />, onClick: () => setPerson({ ...NEW, remote: true }) }]);
+  const often = (cam: string, v: Often) => void set({ off: v === 'never' ? [...s.off.filter((x) => x !== cam), cam] : s.off.filter((x) => x !== cam), rare: v === 'rare' ? [...s.rare.filter((x) => x !== cam), cam] : s.rare.filter((x) => x !== cam) });
+  // Un canal de Call sans invité n'est pas une caméra.
+  const cams = w.inputs.filter((i) => i.video && !i.extra && i.app !== 'graphics' && (i.app !== 'call' || s.people.some((p) => p.cam === i.id)));
   const used = w.cams ?? [];
   const dark = used.filter((c) => !hasPicture(w, c));
   const mics = s.people.filter((p) => p.mic);
@@ -164,6 +200,10 @@ export function Prepare({ w, can, airs, run }: Props) {
   const checks: [string, string, boolean][] = [
     [n(used.length, 'caméra'), !used.length ? 'À relier dans le Routage' : dark.length ? `Pas d’image : ${dark.map((c) => named(w, c)).join(', ')}` : 'Prêtes', used.length > 0 && !dark.length],
     [n(mics.length, 'micro'), deaf.length ? `Sans micro : ${deaf.map(first).join(', ')}` : mics.length ? 'Prêts' : 'Personne à table', mics.length > 0 && !deaf.length],
+    ...(w.mixer ? [[w.mixer.name || 'Mélangeur', w.mixer.online ? 'Répond' : w.mixer.error || 'Ne répond pas', w.mixer.online] as [string, string, boolean]] : []),
+    ...(pc?.linked ? [['Ordinateur', pc.ok ? 'Prêt' : 'Pas d’image', pc.ok] as [string, string, boolean]] : []),
+    ...(w.lights ? [['Lumières', w.lights.error || 'Prêtes', !w.lights.error] as [string, string, boolean]] : []),
+    ...w.decks.map((d) => [d.name, d.online ? d.error || 'Répond' : d.error || 'Ne répond pas', d.online && !d.error] as [string, string, boolean]),
     ...(s.dress.on ? [['Habillage', gfx ? (gfx.ok ? 'Prêt' : 'Pas de signal') : 'Non relié', !!gfx?.ok] as [string, string, boolean]] : []),
     ...w.outputs.filter((o) => !o.enabled && !o.cast).map((o) => [o.name, 'Sortie coupée', false] as [string, string, boolean]),
     ...(s.record.length ? [['Espace disque', w.disk.full ? 'Plein' : h === null ? '' : h < 1 ? 'Moins d’une heure' : `${Math.floor(h) >= 100 ? 'Plus de 100' : Math.floor(h)} h`, !w.disk.full && (h === null || h >= 3)] as [string, string, boolean]] : []),
@@ -173,24 +213,21 @@ export function Prepare({ w, can, airs, run }: Props) {
     <>
       <main className="stm pre">
         <div className="hd2"><h1>{s.name}</h1>{s.last > 0 && <span className="muted">Dernier tournage {day(s.last)}</span>}<span className="sp" />{shows && <button type="button" className="btn" onClick={others}>Autre émission<ChevronDown size={14} /></button>}</div>
-        <div className="pg">
-          <Box t="Autour de la table" c="tbl" r={place && <button type="button" className="btn sm" onClick={() => setPerson(NEW)}><Plus size={13} />Personne</button>}>
-            <div className="round">
-              <div className="disc" />
-              {table.map((p, i) => <button key={p.id} type="button" className="seat" style={seat(i, seats)} disabled={!place} onClick={() => setPerson(p)}><Face s={s} p={p} z={58} /><b>{p.name}</b><small>{[p.role, named(w, p.cam)].filter(Boolean).join(' · ') || 'Plan large'}</small></button>)}
-              {place && <button type="button" className="seat free2" style={seat(table.length, seats)} onClick={() => setPerson(NEW)}><span><Plus size={20} /></span><small>Place libre</small></button>}
-            </div>
-          </Box>
+        <div className="pg pr2">
           <div className="colr">
-            <Box t="Caméras" r={<small>{s.sound ? `Son : ${named(w, s.sound)}` : 'Son : micros mélangés'}{place && <button type="button" className="ib" title="Choisir le son de l’émission" aria-label="Choisir le son de l’émission" onClick={(e) => openContextMenu(e, [{ label: 'Micros mélangés', disabled: !s.sound, onClick: () => void set({ sound: '' }) }, 'sep', ...w.inputs.filter((i) => i.audio).map((i) => ({ label: i.name, disabled: i.id === s.sound, onClick: () => void set({ sound: i.id }) }))])}><ChevronDown size={14} /></button>}</small>}>
-              <div className="chs">{cams.map((i) => <Chip key={i.id} on={!s.off.includes(i.id)} off={!place} title={s.off.includes(i.id) ? 'Écartée de la réalisation' : i.ok ? undefined : 'Pas d’image'} icon={s.off.includes(i.id) ? undefined : i.ok ? <Check size={14} /> : <TriangleAlert size={14} className="warn" />} onClick={() => void set({ off: flip(s.off, i.id) })}>{short(w, i)}<em>{s.off.includes(i.id) ? '' : frames(s, i.id)}</em></Chip>)}{!cams.length && <p className="muted">À relier à Studio dans le Routage</p>}</div>
+            <Box t="Autour de la table" r={place && <button type="button" className="btn sm" onClick={add}><Plus size={13} />Personne</button>}>
+              {s.people.length ? <div className="tb4">{s.people.map((p) => <button key={p.id} type="button" disabled={!place} onClick={() => setPerson(p)}><Face s={s} p={p} z={46} /><b>{p.name}</b><small>{p.remote ? ['À distance', named(w, p.cam)].filter(Boolean).join(', ') : named(w, p.cam) || 'Plan large'}</small></button>)}</div> : <p className="muted pad">Personne</p>}
             </Box>
-            <Box t="À distance" r={place && <button type="button" className="btn sm" onClick={() => setPerson({ ...NEW, remote: true })}><Plus size={13} />Invité</button>}>
-              {away.map((p) => <button key={p.id} type="button" className="rem" disabled={!place} onClick={() => setPerson(p)}><Face s={s} p={p} z={38} /><span><b>{p.name}</b><small>{named(w, p.cam) || 'Source à choisir'}</small></span>{hasPicture(w, p.cam) ? <span className="pil ok">En ligne</span> : <span className="pil">Pas d’image</span>}</button>)}
-              {!away.length && <p className="muted pad">Personne</p>}
+            <Box t="Caméras" r={<small>{s.sound ? `Son : ${named(w, s.sound)}` : 'Son : micros mélangés'}{place && <button type="button" className="ib" title="Choisir le son de l’émission" aria-label="Choisir le son de l’émission" onClick={(e) => openContextMenu(e, [{ label: 'Micros mélangés', disabled: !s.sound, onClick: () => void set({ sound: '' }) }, 'sep', ...w.inputs.filter((i) => i.audio && !i.extra).map((i) => ({ label: i.name, disabled: i.id === s.sound, onClick: () => void set({ sound: i.id }) }))])}><ChevronDown size={14} /></button>}</small>}>
+              {cams.length ? <div className="frq">{cams.map((i) => <div key={i.id}><span className="th"><Picture id={i.id} ok={i.ok} /></span><span><b>{short(w, i)}</b><small>{frames(s, i.id)}</small></span><fieldset disabled={!place}><Segmented<Often> value={s.off.includes(i.id) ? 'never' : s.rare.includes(i.id) ? 'rare' : 'often'} onChange={(v) => often(i.id, v)} options={OFTEN} /></fieldset></div>)}</div> : <p className="muted pad">À relier à Studio dans le Routage</p>}
             </Box>
-            <Box t="Enregistrer"><div className="chs">{RECORD.map(([k, l]) => <Chip key={k} on={s.record.includes(k)} off={!can('studio.record') || !free || (k === 'vertical' && !w.setup.vertical)} title={k === 'vertical' && !w.setup.vertical ? 'Demande un profil H.264 dans le Core' : undefined} onClick={() => void set({ record: flip(s.record, k) })}>{l}</Chip>)}</div></Box>
-            <Box t="Diffuser">{casts.length ? <div className="chs">{casts.map((o) => <Chip key={o.id} on={s.send.includes(o.id)} off={!can('studio.broadcast')} title={o.channel === 'clean' ? 'Sans habillage' : undefined} onClick={() => void set({ send: flip(s.send, o.id) })}>{o.name}</Chip>)}</div> : <p className="muted pad">Aucune sortie réseau reliée au programme dans le Routage</p>}</Box>
+            {pc && <Box t="Ordinateur"><div className="frq"><div><span className="th"><Picture id={pc.input} ok={pc.ok} /></span><span><b>Ordinateur</b><small>{pc.linked ? (pc.ok ? 'Relié' : 'Pas d’image') : 'À relier à Studio dans le Routage'}</small></span><fieldset disabled={!place}><Segmented<'full' | 'side'> value={s.computer || 'full'} onChange={(computer) => void set({ computer })} options={[{ value: 'full', label: 'En grand' }, { value: 'side', label: 'À côté' }]} /></fieldset></div></div></Box>}
+          </div>
+          <div className="colr">
+            <Jingles s={s} may={can('studio.jingles')} set={set} />
+            {w.lights && <Box t="Lumières">{w.lights.scenes.length ? <div className="mds wide2">{w.lights.scenes.map((x, i) => <button key={x.id} type="button" className={s.lights === x.id ? 'on' : ''} aria-pressed={s.lights === x.id} disabled={!place} onClick={() => void set({ lights: s.lights === x.id ? '' : x.id })}><Mood i={i} />{x.name}</button>)}</div> : <p className="muted pad">Aucune ambiance réglée dans ce studio</p>}</Box>}
+            <Box t="Enregistrer"><div className="chs">{RECORD.map(([k, l]) => <Chip key={k} on={s.record.includes(k)} off={!can('studio.record') || !free || (k === 'vertical' && !w.setup.vertical)} title={k === 'vertical' && !w.setup.vertical ? 'Demande un profil H.264 dans le Core' : undefined} onClick={() => void set({ record: flip(s.record, k) })}>{l}</Chip>)}</div>{s.record.includes('cams') && s.record.includes('mics') && <p className="muted pad">Chaque caméra et chaque micro : le projet de montage Premiere et DaVinci est complet.</p>}</Box>
+            <Box t="Diffuser">{casts.length ? <div className="chs">{casts.map((o) => <Chip key={o.id} on={s.send.includes(o.id)} off={!can('studio.broadcast')} title={o.channel === 'clean' ? 'CLEAN' : undefined} onClick={() => void set({ send: flip(s.send, o.id) })}>{o.name}</Chip>)}</div> : <p className="muted pad">Aucune sortie réseau reliée au programme dans le Routage</p>}</Box>
             {can('studio.files.send') && w.servers.length > 0 && <Box t="Copie automatique"><div className="chs"><Chip on={!!s.copy.server} icon={<Server size={14} />} onClick={() => setCopy(true)}>{w.servers.find((x) => x.id === s.copy.server)?.name ?? 'Choisir un serveur'}</Chip></div></Box>}
             <Box t="Habillage"><div className="chs">
               <Chip on={s.dress.on && !!gfx} off={!can('studio.dress')} icon={<Layers size={14} />} onClick={() => (gfx ? void set({ dress: { ...s.dress, on: !s.dress.on } }) : setDress(true))}>{gfx?.name ?? 'Choisir un habillage'}</Chip>

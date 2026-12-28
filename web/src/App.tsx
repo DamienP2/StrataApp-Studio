@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dropdown, StatusPill, TopBar, UserMenu, confirmDialog, nameTab, toast } from '@strata/ui';
-import { Clapperboard, Film, Settings, SlidersHorizontal, Tablet, Video } from 'lucide-react';
+import { Clapperboard, Film, Power as PowerIcon, Settings, SlidersHorizontal, Tablet, Video } from 'lucide-react';
 import { api, follow, report, setRoom } from './api';
 import { Direct } from './Direct';
 import { Journey } from './guide/Journey';
+import { Soon, act } from './guide/Power';
 import { connect } from './live';
 import { Prepare } from './Prepare';
 import { Setup } from './Setup';
@@ -74,11 +75,19 @@ export function App() {
   const files = can('studio.files');
   const at = page === 'enregistrements' && me && !files ? 'preparer' : page;
   const props = w && { w, can, airs: !!me?.airs, run, go };
+  const mode = w?.power.mode ?? 'on';
+  const power = async () => {
+    if (mode === 'off') return act('on');
+    if (mode === 'on' && (await confirmDialog({ title: 'Éteindre le studio ?', message: 'Les lumières, les caméras et le mélangeur reviennent à leur état de base.', confirm: 'Éteindre' }))) act('off');
+  };
+  const says = mode === 'off' ? 'Allumer le studio' : mode === 'on' ? 'Éteindre le studio' : mode === 'starting' ? 'Le studio s’allume' : 'Le studio s’éteint';
+  const switch1 = (z: number, c = '') => can('studio.power') && <button type="button" className={`${c} pw p-${mode}`} title={says} aria-label={says} disabled={!me?.airs || !!w?.roll || (mode !== 'off' && mode !== 'on')} onClick={() => void power()}><PowerIcon size={z} /></button>;
+  const soon = w?.power.offAt ? <Soon at={w.power.offAt} may={!!me?.airs && can('studio.power')} /> : null;
   const user = me && <UserMenu name={me.user.display || me.user.name} role={me.user.admin ? 'Administrateur des serveurs' : undefined} onSignOut={() => (location.href = c ? `${c}?logout=1` : '/')} />;
   const pick = (id: string) => void (location.href = `/s/${id}/${location.hash.startsWith('#relire') ? '' : location.hash}`);
   // La tablette d'un studio n'en change pas.
   const rooms = me && me.studios.length > 1 && (me.own && !me.user.admin ? <span className="stsel">{me.studios.find((s) => s.id === me.studio)?.name}</span> : <Dropdown className="stsel" title="Studio" value={me.studio} options={me.studios.map((s) => ({ value: s.id, label: s.name }))} onChange={pick} />);
-  if (!at) return w && me && <Journey w={w} can={can} airs={me.airs} place={me.studios.find((s) => s.id === me.studio)?.name ?? 'Studio'} end={<>{rooms}{!up && <StatusPill connected={false} />}<button type="button" className="ib" title="Régie" aria-label="Régie" onClick={() => go(w.roll ? 'direct' : 'preparer')}><SlidersHorizontal size={18} /></button><span className="clk"><Clock /></span>{user}</>} />;
+  if (!at) return w && me && <><Journey w={w} can={can} airs={me.airs} place={me.studios.find((s) => s.id === me.studio)?.name ?? 'Studio'} end={<>{rooms}{!up && <StatusPill connected={false} />}<button type="button" className="ib" title="Régie" aria-label="Régie" onClick={() => go(w.roll ? 'direct' : 'preparer')}><SlidersHorizontal size={18} /></button>{mode === 'on' && !w.roll && switch1(18, 'ib')}<span className="clk"><Clock /></span>{user}</>} />{soon}</>;
   return (
     <div className="ex amb">
       <TopBar
@@ -99,11 +108,13 @@ export function App() {
           <button type="button" title="Parcours du journaliste" aria-label="Parcours du journaliste" onClick={() => go('')}><Tablet size={19} /></button>
           {PAGES.filter((p) => p[0] !== 'enregistrements' || files).map(([k, n, I]) => <button key={k} type="button" className={at === k ? 'on' : ''} title={n} aria-label={n} onClick={() => go(k)}><I size={19} /></button>)}
           <span className="sp" />
+          {w && switch1(18)}
           {can('studio.setup') && <button type="button" title="Réglages" aria-label="Réglages" onClick={() => setSetup(true)}><Settings size={18} /></button>}
         </nav>
         {props && me && (at === 'direct' ? <Direct {...props} /> : at === 'enregistrements' ? <Takes {...props} /> : <Prepare {...props} />)}
       </div>
       {setup && w && <Setup w={w} onClose={() => setSetup(false)} />}
+      {soon}
     </div>
   );
 }

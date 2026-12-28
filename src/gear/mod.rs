@@ -6,6 +6,7 @@
 pub mod atem;
 pub mod ftp;
 pub mod hyperdeck;
+pub mod lights;
 pub mod vmix;
 
 use std::{
@@ -39,6 +40,8 @@ pub struct Seen {
     pub macros: Vec<(u32, String)>,
     /// L'entrée à l'antenne.
     pub program: Option<u32>,
+    /// Celle que la réalisation prépare.
+    pub preview: Option<u32>,
     /// Il enregistre (None : il ne le dit pas, ou il ne sait pas faire).
     pub recording: Option<bool>,
     /// Ce qu'il peut encore enregistrer (secondes).
@@ -117,6 +120,13 @@ impl Desk {
         if !mine {
             *self.foreign.lock().unwrap() = Some(n);
         }
+    }
+
+    /// Il montre cette entrée, et rien de demandé ne va l'en bouger.
+    pub fn on(&self, n: u32) -> bool {
+        self.note(|s| s.program) == Some(n)
+            && !self.orders.lock().unwrap().iter().any(|o| matches!(o, Order::Cut(_)))
+            && self.mine.lock().unwrap().is_none_or(|(m, t)| m == n || t.elapsed() >= MINE)
     }
 
     /// L'entrée que quelqu'un d'autre vient de prendre, une fois.
@@ -221,6 +231,12 @@ mod tests {
         // Quelqu'un coupe sur le mélangeur : une fois dite.
         d.program(4);
         assert_eq!((d.foreign(), d.foreign()), (Some(4), None));
+        // Une coupe demandée il y a un instant va encore l'emmener ailleurs.
+        assert!(!d.on(4));
+        *d.mine.lock().unwrap() = None;
+        assert!(d.on(4) && !d.on(3));
+        d.order(Order::Cut(3));
+        assert!(!d.on(4));
     }
 
     #[test]

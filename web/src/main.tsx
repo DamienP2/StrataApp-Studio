@@ -11,7 +11,7 @@ setLang('fr');
 installTooltips();
 installEscape();
 
-// L'écran de retour : la même page, sans session, à son adresse.
+// L'écran de contrôle : la même page, sans session, à son adresse.
 const code = location.pathname.match(/^\/e\/(\w+)\/?$/)?.[1];
 
 createRoot(document.getElementById('root')!).render(

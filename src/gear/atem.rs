@@ -83,6 +83,7 @@ impl State {
                 self.inputs.insert(be(d, 0), text(&d[2..22]));
             }
             b"PrgI" if d.first() == Some(&0) && d.len() >= 4 => desk.program(be(d, 2) as u32),
+            b"PrvI" if d.first() == Some(&0) && d.len() >= 4 => desk.note(|s| s.preview = Some(be(d, 2) as u32)),
             b"FASP" if d.len() >= 16 => {
                 let source = i64::from_be_bytes(d[8..16].try_into().unwrap_or_default());
                 self.sounds.entry(be(d, 0)).or_default().insert(source);
@@ -329,6 +330,7 @@ mod tests {
                     all.extend(command(b"MPrp", &[0, 3, 1, 0, 0, 4, 0, 0, b'B', b'a', b's', b'e']));
                     all.extend(command(b"RTMS", &[0, 2, 0, 0, 0, 0, 14, 16]));
                     all.extend(command(b"PrgI", &[0, 0, 0, 1]));
+                    all.extend(command(b"PrvI", &[0, 0, 0, 2, 0, 0, 0, 0]));
                     id += 1;
                     send(&packet(ASK, 0x8001, 0, id, &all));
                     id += 1;
@@ -360,7 +362,7 @@ mod tests {
         };
         until(&|| desk.online() && desk.seen().inputs.len() == 2);
         let s = desk.seen();
-        assert_eq!((s.detail.as_str(), s.program, s.left), ("ATEM Mini Pro", Some(1), Some(3600)));
+        assert_eq!((s.detail.as_str(), s.program, s.preview, s.left), ("ATEM Mini Pro", Some(1), Some(2), Some(3600)));
         assert_eq!(s.macros, [(3, "Base".to_string())]);
         desk.order(Order::Cut(2));
         until(&|| desk.seen().program == Some(2));

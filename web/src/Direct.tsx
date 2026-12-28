@@ -1,12 +1,13 @@
 // Le direct : l'antenne, le plan suivant, les caméras, et ce que décide la réalisation.
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Segmented } from '@strata/ui';
-import { Circle, Headphones, Play, Square } from 'lucide-react';
+import { Circle, Headphones, MicOff, Phone, PhoneOff, Play, Sparkles, Square } from 'lucide-react';
 import { api, report } from './api';
 import type { Props } from './App';
-import { Box, Face, Picture, Vu, color, first, frames, hasPicture, named } from './bits';
+import { Box, Face, Mood, Picture, Vu, color, first, frames, hasPicture, named, post, short2 } from './bits';
+import { Far, enter, waits } from './guide/Journey';
 import { listen, useSolo } from './live';
-import type { Pace, Show, State } from './types';
+import type { Jingle, Pace, Show, State } from './types';
 import { hms, now, useNow } from './util';
 
 const SPAN = 120_000;
@@ -22,12 +23,25 @@ function Lanes({ w, s }: { w: State; s: Show }) {
     <div className="lanes">
       <span>Image</span>
       <div className="cut">{shots.map((c) => <i key={c.at} title={`${named(w, c.cam)} : ${c.why}`} style={{ left: `${c.a}%`, width: `max(3px, calc(${c.b - c.a}% - 2px))`, background: color(w, c.cam) }} />)}</div>
+      {w.mixer && <><span>Qui réalise</span><div className="cut hnd"><i style={{ left: 0, width: w.lead ? `calc(${at(w.lead.at)}% - 2px)` : '100%' }}>{at(w.lead?.at ?? t) > 14 && (s.manual ? 'Manuel' : 'Automatique')}</i>{w.lead && <i className="h" style={{ left: `${at(w.lead.at)}%`, width: `${100 - at(w.lead.at)}%` }}>{at(w.lead.at) < 80 ? `Réalisation, sur ${w.lead.on}` : ''}</i>}</div></>}
       {s.people.map((p) => [
         <span key={p.id}><Face s={s} p={p} z={20} /><em>{first(p)}</em></span>,
         <div key={`${p.id}t`} className="tk">{(w.air.talk?.[p.id] ?? []).map(([a, b]) => <i key={a} style={{ left: `${at(a)}%`, width: `${at(b || t) - at(a)}%` }} />)}</div>,
       ])}
     </div>
   );
+}
+
+/** Une touche de jingle : sa durée, ou ce qu'il en reste. */
+function Tile({ w, j, off }: { w: State; j: Jingle; off: boolean }) {
+  const run = w.insert.jingle?.id === j.id ? w.insert.jingle : null;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!run) return;
+    const t = setInterval(() => tick((n) => n + 1), 200);
+    return () => clearInterval(t);
+  }, [run?.at]);
+  return <button type="button" className={run ? 'on' : ''} disabled={off} title={run ? 'Arrêter' : j.mute ? 'Coupe les micros' : undefined} onClick={() => post('/api/jingle', { id: run ? '' : j.id })}><span>{j.name}</span><small>{run ? short2(run.at + run.ms - now()) : short2(j.ms)}{j.mute && <MicOff size={11} />}</small></button>;
 }
 
 export function Direct({ w, can, airs, run, go }: Props) {
@@ -57,6 +71,13 @@ export function Direct({ w, can, airs, run, go }: Props) {
   const set = (b: Partial<Show>) => void api('PATCH', `/api/shows/${s.id}`, b).catch(report);
   const pace = airs && can('studio.pace');
   const ears = can('studio.listen');
+  const { lead } = w;
+  const pc = w.computer?.linked ? w.computer : null;
+  const doc = w.insert.doc;
+  // Le programme tel qu'il sort du mélangeur, s'il revient à Studio.
+  const back = w.mixer && w.inputs.find((i) => i.extra && i.ok && i.id.endsWith('mpgm'))?.id;
+  // La réalisation a la main : ce qu'elle prépare ; sinon le plan suivant.
+  const next = lead ? lead.next : air.next?.cam;
   const files = w.roll?.files ?? [];
   const lost = files.filter((f) => !f.ok);
   const missed = Math.max(0, ...files.map((f) => f.lost));
@@ -65,33 +86,37 @@ export function Direct({ w, can, airs, run, go }: Props) {
       <main className="stm">
         <div className="two">
           <div className="scr2">
-            <Picture id="pgm" big ok={!!air.cam && w.programme.alive} />
-            <span className="lb"><span className="pil air"><i />Antenne</span>{air.cam && label(air.cam)}</span>
+            <Picture id={back || 'pgm'} big ok={!!back || (!!air.cam && w.programme.alive)} />
+            <span className="lb"><span className="pil air"><i />Antenne</span>{w.insert.jingle ? w.insert.jingle.name : doc === 'full' ? 'Ordinateur' : air.cam && label(air.cam)}{doc === 'side' && !w.insert.jingle && ' et l’ordinateur'}</span>
             {ears && <button type="button" className={`hp${solo === 'pgm' ? ' on' : ''}`} title="Écouter le programme" aria-label="Écouter le programme" aria-pressed={solo === 'pgm'} onClick={() => listen(solo === 'pgm' ? null : 'pgm')}><Headphones size={17} /></button>}
           </div>
-          <button type="button" className="scr2" disabled={!hand || !air.next} title={hand ? 'Passer à cette image (Espace)' : undefined} onClick={() => cut('')}>
-            {air.next && <Picture id={air.next.cam} big ok={hasPicture(w, air.next.cam)} />}
-            <span className="lb"><span className="pil nxt">Ensuite</span>{air.next && label(air.next.cam)}</span>
-            {air.next?.why && <span className="why2">{air.next.why}</span>}
+          <button type="button" className="scr2" disabled={!hand || !next || !!lead} title={hand && !lead ? 'Passer à cette image (Espace)' : undefined} onClick={() => cut('')}>
+            {next && <Picture id={next} big ok={hasPicture(w, next)} />}
+            <span className="lb"><span className="pil nxt">{lead ? 'Préparation' : 'Ensuite'}</span>{next && (next === pc?.input ? 'Ordinateur' : label(next))}</span>
+            {!lead && air.next?.why && <span className="why2">{air.next.why}</span>}
           </button>
         </div>
-        <div className="cams" style={{ '--n': Math.max(5, Math.min(cams.length, 8)) } as React.CSSProperties}>
+        <div className="cams" style={{ '--n': Math.max(5, Math.min(cams.length + (pc ? 1 : 0), 8)) } as React.CSSProperties}>
           {cams.map((id, i) => (
             <button key={id} type="button" disabled={!hand || !hasPicture(w, id)} title={hand && i < 9 ? `Mettre à l’antenne (${i + 1})` : undefined} onClick={() => cut(id)}>
-              <div><Picture id={id} ok={hasPicture(w, id)} />{id === air.cam ? <span className="pil air"><i />Antenne</span> : id === air.next?.cam && <span className="pil nxt">Ensuite</span>}</div>
+              <div><Picture id={id} ok={hasPicture(w, id)} />{id === air.cam && doc !== 'full' ? <span className="pil air"><i />Antenne</span> : id === next && <span className="pil nxt">{lead ? 'Préparation' : 'Ensuite'}</span>}</div>
               <span><i style={{ background: color(w, id) }} /><b>{named(w, id)}</b><em>{frames(s, id)}</em></span>
             </button>
           ))}
+          {pc && <button type="button" disabled={!airs || !can('studio.computer') || (!doc && !pc.ok)} title={doc ? 'Retirer l’ordinateur' : 'Montrer l’ordinateur'} onClick={() => post('/api/computer', { how: doc ? '' : s.computer || 'full' })}><div><Picture id={pc.input} ok={pc.ok} />{doc ? <span className="pil air"><i />Antenne</span> : next === pc.input && <span className="pil nxt">Préparation</span>}</div><span><b>Ordinateur</b><em>{(doc || s.computer) === 'side' ? 'À côté' : 'En grand'}</em></span></button>}
         </div>
         <Box c="grow tl" t="Réalisation" r={<small>2 dernières minutes</small>}><Lanes w={w} s={s} /></Box>
       </main>
       <aside className="side st4">
-        <section>
+        {lead ? (
+          <section className="who1"><p className="st1"><i className="dh" /><span><b>La réalisation a la main</b><small>Depuis {hms(lead.at)}, sur {lead.on}</small></span></p><button type="button" className="btn pri lg full" disabled={!pace} onClick={() => post('/api/auto')}><Sparkles size={17} />Reprendre en automatique</button></section>
+        ) : <section>
           <fieldset disabled={!pace}>
             <Segmented value={s.manual ? 'm' : 'a'} onChange={(v) => set({ manual: v === 'm' })} options={[{ value: 'a', label: 'Automatique' }, { value: 'm', label: 'Manuel' }]} />
             {!s.manual && <div className="ed"><span>Rythme</span><Segmented<Pace> value={s.pace} onChange={(v) => set({ pace: v })} options={[{ value: 'calm', label: 'Posé' }, { value: 'normal', label: 'Normal' }, { value: 'fast', label: 'Vif' }]} /></div>}
           </fieldset>
-        </section>
+          {w.mixer && <p className={`hint${w.mixer.online ? '' : ' warn'}`}>{w.mixer.online ? `Une coupe sur ${w.mixer.kind === 'vmix' ? 'vMix' : 'l’ATEM'} reprend la main` : `Le mélangeur ne répond pas${w.mixer.error ? ` : ${w.mixer.error}` : ''}`}</p>}
+        </section>}
         <section>
           <header>Micros</header>
           <div className="mics">{s.people.map((p) => (
@@ -100,6 +125,9 @@ export function Direct({ w, can, airs, run, go }: Props) {
             </button>
           ))}</div>
         </section>
+        {s.jingles.length > 0 && <section><header>Jingles</header><div className="jgs">{s.jingles.map((j) => <Tile key={j.id} w={w} j={j} off={!airs || !can('studio.jingle')} />)}</div></section>}
+        {w.guests.list.length > 0 && <section><header>À distance</header><div className="calls">{w.guests.list.map((g) => <div key={g.id}><span className="th"><Far w={w} g={g} /></span><span><b>{g.name}</b><small className={g.person ? 'airt' : ''}>{waits(g)}</small></span>{airs && can('studio.guests') && (g.person ? <button type="button" className="ib" title="Faire sortir" aria-label={`Faire sortir ${g.name}`} onClick={() => enter(g, false)}><PhoneOff size={16} /></button> : <button type="button" className="ib go" title="Faire entrer" aria-label={`Faire entrer ${g.name}`} disabled={!w.guests.linked} onClick={() => enter(g, true)}><Phone size={16} /></button>)}</div>)}</div></section>}
+        {w.lights && w.lights.scenes.length > 0 && <section><header>Lumières</header><div className="mds">{w.lights.scenes.map((x, i) => <button key={x.id} type="button" className={w.lights!.on === x.id ? 'on' : ''} disabled={!airs || !can('studio.lights')} onClick={() => post('/api/lights', { id: x.id })}><Mood i={i} />{x.name}</button>)}</div>{w.lights.error && <p className="hint warn">{w.lights.error}</p>}</section>}
         <section className="grow"><header>Décisions</header><div className="log">{air.log.slice(0, 40).map((l) => <div key={l.at}><time>{hms(l.at)}</time><b title={named(w, l.cam)}>{named(w, l.cam)}</b><span>{l.why}</span></div>)}</div></section>
         {w.roll && (files.length > 0 || w.outputs.some((o) => o.on)) && (
           <section><header>En cours</header>

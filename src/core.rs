@@ -154,6 +154,17 @@ impl Core {
     pub fn read(&self, app: &str, path: &str) -> Result<Value, No> {
         self.ask(app, "GET", path, None, None)
     }
+
+    /// Une image d'un plugin.
+    pub fn bytes(&self, app: &str, path: &str) -> Option<Vec<u8>> {
+        let r = self
+            .agent
+            .post(format!("{}/api/apps/{app}/ask", self.base))
+            .header(APP_HEADER, app_id())
+            .send_json(json!({ "method": "GET", "path": path }));
+        let mut r = r.ok().filter(|r| r.status().is_success())?;
+        r.body_mut().with_config().limit(4 << 20).read_to_vec().ok()
+    }
 }
 
 fn source(v: &Value) -> Option<Source> {

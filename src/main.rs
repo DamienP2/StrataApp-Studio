@@ -2,6 +2,7 @@
 //! écoute sur `STRATA_APP_BIND`, le Core le relaie et dit qui est connecté. Il lit les caméras et les micros reliés dans
 //! le Routage, choisit le plan d'après qui parle, écrit le programme dans MXL, et enregistre.
 mod api;
+mod calls;
 mod core;
 mod day;
 mod deck;
@@ -14,11 +15,15 @@ mod finish;
 mod gear;
 mod guide;
 mod hub;
+mod insert;
 mod key;
+mod lead;
 mod live;
 mod mix;
 mod model;
 mod paint;
+mod power;
+mod project;
 mod ptz;
 mod rec;
 mod retour;
@@ -121,7 +126,18 @@ pub struct App {
     /// Son mélangeur, ses enregistreurs.
     pub desk: gear::Desk,
     pub recorders: Mutex<HashMap<String, Arc<gear::Desk>>>,
-    /// La dernière fois que l'écran de retour a demandé quelque chose (ms).
+    /// L'ordinateur, le jingle : ce qui remplace le plateau un moment.
+    pub insert: insert::Insert,
+    /// La réalisation a pris la main sur le mélangeur ; l'entrée que Studio y a demandée.
+    pub lead: Mutex<Option<lead::Lead>>,
+    asked: Mutex<Option<u32>>,
+    /// L'ambiance lumière en cours ; ce qui n'a pas marché.
+    pub scene: Mutex<String>,
+    pub dark: Mutex<Option<String>>,
+    /// L'allumage et l'extinction ; le dernier geste sur ce studio (ms).
+    pub power: power::Power,
+    pub active: AtomicI64,
+    /// La dernière fois que l'écran de contrôle a demandé quelque chose (ms).
     pub watched: AtomicI64,
     /// Le studio n'est plus dans le Core : ses fils s'arrêtent.
     gone: AtomicBool,
@@ -158,6 +174,13 @@ impl App {
             decks: Default::default(),
             desk: Default::default(),
             recorders: Default::default(),
+            insert: Default::default(),
+            lead: Default::default(),
+            asked: Default::default(),
+            scene: Default::default(),
+            dark: Default::default(),
+            power: Default::default(),
+            active: AtomicI64::new(now_ms()),
             watched: Default::default(),
             gone: Default::default(),
             data_dir,
@@ -184,6 +207,8 @@ impl App {
         thread("std-retour", retour::run);
         thread("std-melangeur", gear::mixer);
         thread("std-enregistreurs", gear::hyperdeck::follow);
+        thread("std-allumage", power::watch);
+        thread("std-jingles", insert::follow);
     }
 
     /// Un tournage est en cours.
@@ -341,6 +366,7 @@ async fn main() {
     thread("std-parole", speech::run);
     thread("std-cadreur", ptz::run);
     thread("std-comptes", sony::run);
+    thread("std-invites", calls::run);
     let listener = match tokio::net::TcpListener::bind(&bind).await {
         Ok(l) => l,
         Err(e) => {

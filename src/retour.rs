@@ -1,4 +1,4 @@
-//! L'écran de retour branché sur une sortie du serveur (SDI, NDI, 2110) : la même chose que la page `/e/<code>`,
+//! L'écran de contrôle branché sur une sortie du serveur (SDI, NDI, 2110) : la même chose que la page `/e/<code>`,
 //! dessinée ici, sans navigateur. Pendant les essais, la personne essayée et la consigne ; pendant le tournage, le
 //! programme plein écran, le temps écoulé et le temps restant. Écrit seulement quand le Core dit « Sortie du serveur ».
 use std::sync::{atomic::Ordering, Arc};
@@ -10,7 +10,8 @@ use strata_mxl::{Follow, Pacer, Video, VideoWriter};
 use crate::{
     feeds::flow_uuid,
     mix, now_ms,
-    paint::{rgb, Align, Cache, Canvas, Color, Face, Icon, WHITE},
+    paint::{corner, rgb, Align, Cache, Canvas, Color, Face, Icon, WHITE},
+    scale::{fit, Fit, Pic, Plan, Rect, ALL},
     screen, App,
 };
 
@@ -42,7 +43,7 @@ pub fn run(app: &Arc<App>) {
         if w.as_ref().is_none_or(|x| x.0 != v) {
             w = None;
             let id = strata_mxl::flow_id(&app.flow("screen"));
-            match mxl.video_writer(id, &format!("{} · Écran de retour", app.studio().name), &v) {
+            match mxl.video_writer(id, &format!("{} · Écran de contrôle", app.studio().name), &v) {
                 Ok(x) => w = Some((v, x, Pacer::new())),
                 Err(e) => {
                     tracing::warn!("WARN the return screen: {e}");
@@ -82,7 +83,17 @@ pub fn run(app: &Arc<App>) {
         for (l, r) in pic.chunks(pitch).zip(u.chunks_mut(width * 2)) {
             strata_mxl::v210_to_uyvy(l, r, width);
         }
-        draw(&mut cache, &mut u, width, v.height as usize, &seen, now, &app.zone.read().unwrap());
+        // Éteint : du noir.
+        let black = seen["power"]["mode"] == "off" && seen["off"] == true && seen["roll"].is_null();
+        if black {
+            u.as_chunks_mut::<4>().0.fill([128, 16, 128, 16]);
+        } else if let Some(id) = seen["test"]["id"].as_str().map(str::to_string).filter(|_| cam.is_some()) {
+            let p = mix::pic(&pic, &v, v.interlaced.then_some(0));
+            let loud = app.air.lock().unwrap().loud.get(&id).copied().unwrap_or(-120.0);
+            face(&mut cache, &mut u, width, &p, &seen["test"], loud);
+        } else {
+            draw(&mut cache, &mut u, width, v.height as usize, &seen, now, &app.zone.read().unwrap());
+        }
         out.resize(mix::frame(&v), 0);
         for (r, l) in u.chunks(width * 2).zip(out.chunks_mut(pitch)) {
             strata_mxl::uyvy_to_v210(r, l, width);
@@ -193,8 +204,156 @@ fn draw(k: &mut Cache, u: &mut [u8], w: usize, h: usize, s: &Value, now: i64, zo
     if s["ended"].as_i64().is_some_and(|t| t > 0 && now - t < 60_000) {
         return middle(k, u, ("", GREEN), "C’est tourné, merci", 120.0, "Vous n’êtes plus enregistrés");
     }
+    let mode = s["power"]["mode"].as_str().unwrap_or("on");
+    if ["starting", "ending"].contains(&mode) {
+        let rows = s["power"]["rows"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let title = if mode == "starting" { "Le studio s’allume" } else { "Le studio se remet en état" };
+        return list(k, u, w, h, title, rows);
+    }
     let start = s["when"]["start"].as_i64().filter(|t| *t > now).map(|t| format!("À {}", hm(t))).unwrap_or_default();
     middle(k, u, (&hm(now), SOFT), s["name"].as_str().unwrap_or("Studio"), 150.0, &start);
+}
+
+/// La personne qui s'essaie : son image et ses tiers, ce qui va et ce qui ne va pas, sa voix.
+fn face(k: &mut Cache, u: &mut [u8], w: usize, p: &Pic, t: &Value, loud: f32) {
+    let h = u.len() / (w * 2);
+    let z = h as f32 / 1080.0;
+    let px = |v: f32| (v * z).round() as i32;
+    let get = |k: &str| t[k].as_str().unwrap_or_default();
+    let (x, y, iw, ih) = (px(60.0), px(60.0), px(1272.0) & !1, px(716.0));
+    Canvas::new(u, w, 0..h).fill(0, 0, w as i32, h as i32, NIGHT);
+    let r = Rect { x: (x & !1) as usize, y: y as usize, w: iw as usize, h: ih as usize };
+    let (r, crop) = fit(r, p.w, p.h, Fit::Fill);
+    if !get("cam").is_empty() && t["light"].is_string() {
+        Plan::new(r, crop, p, ALL).draw(p, u, w * 2, 0..h, &mut Vec::new());
+    }
+    let mut c = Canvas::new(u, w, 0..h);
+    for i in 1..3 {
+        c.shade(x + iw * i / 3, y, px(2.0), ih, WHITE, 70);
+        c.shade(x, y + ih * i / 3, iw, px(2.0), WHITE, 70);
+    }
+    // Les coins de l'image.
+    let round = px(32.0);
+    for i in 0..round {
+        for (row, cov) in [(y + i, corner(round, i)), (y + ih - 1 - i, corner(round, i))] {
+            for (n, v) in cov.iter().enumerate().filter(|(_, v)| **v < 255) {
+                c.shade((x & !1) + n as i32, row, 1, 1, NIGHT, 255 - v);
+                c.shade((x & !1) + iw - 1 - n as i32, row, 1, 1, NIGHT, 255 - v);
+            }
+        }
+    }
+    let shot = get("shot");
+    if !shot.is_empty() {
+        let tw = k.width(Face::Semi, 30.0 * z, 0.0, shot);
+        c.round(x + px(30.0), y + px(28.0), tw as i32 + px(48.0), px(58.0), [px(20.0); 4], NIGHT, 170);
+        c.text(k, Face::Semi, 30.0 * z, 0.0, (x + px(54.0)) as f32, (y + px(57.0)) as f32, Align::Left, WHITE, shot);
+    }
+    // À droite : qui, et où en sont les trois choses qu'on regarde.
+    let (left, wide) = (1392.0 * z, w as f32 - 1452.0 * z);
+    let role = k.clip(Face::Semi, 34.0 * z, 0.0, get("role"), wide);
+    c.text(k, Face::Semi, 34.0 * z, 0.0, left, 180.0 * z, Align::Left, SOFT, &role);
+    let name = k.wrap(Face::Semi, 72.0 * z, get("name"), wide, 2);
+    for (i, l) in name.iter().enumerate() {
+        c.text(k, Face::Semi, 72.0 * z, 0.0, left, (250.0 + 78.0 * i as f32) * z, Align::Left, WHITE, l);
+    }
+    let state = get("state");
+    let (warn, ask) = asks(get("name"), state, get("other"));
+    let image = t["light"].is_string();
+    let dim = image && !get("light").is_empty();
+    // Vert : bon ; orange : à reprendre ; gris : pas encore entendu.
+    let ink = |ok: bool| if ok { GREEN } else { AMBER };
+    let mic = match state {
+        "ok" => GREEN,
+        "" | "wait" | "dark" => SOFT,
+        _ => AMBER,
+    };
+    let top = 296.0 + 78.0 * name.len() as f32;
+    for (i, (t, col)) in [("Cadre", ink(image)), ("Lumière", ink(image && !dim)), ("Micro", mic)].iter().enumerate() {
+        let y = (top + 84.0 * i as f32) * z;
+        let sign = if *col == AMBER { Icon::Warn } else { Icon::Check };
+        c.icon(k, sign, left, y, 40.0 * z, *col);
+        c.text(
+            k,
+            Face::Semi,
+            42.0 * z,
+            0.0,
+            left + 64.0 * z,
+            y,
+            Align::Left,
+            if *col == AMBER { AMBER } else { WHITE },
+            t,
+        );
+    }
+    let light = match get("light") {
+        "dark" => "Il manque de lumière",
+        "bright" => "Il y a trop de lumière",
+        _ => "",
+    };
+    let (say, col) = match (warn.as_str(), state, light) {
+        (_, "ok", "") => (ask.as_str(), GREEN),
+        ("", _, "") => (ask.as_str(), WHITE),
+        ("", ..) | (_, "ok", _) => (light, AMBER),
+        (w, ..) => (w, AMBER),
+    };
+    for (i, l) in k.wrap(Face::Semi, 48.0 * z, say, wide, 3).iter().enumerate() {
+        c.text(k, Face::Semi, 48.0 * z, 0.0, left, (top + 290.0 + 58.0 * i as f32) * z, Align::Left, col, l);
+    }
+    // Sa voix, sur toute la largeur : bonne au milieu.
+    let all = 38;
+    let n = (((loud + 60.0) / 64.0).clamp(0.0, 1.0) * all as f32).round() as i32;
+    let step = (w as f32 - 120.0 * z) / all as f32;
+    let col = if state == "ok" {
+        GREEN
+    } else if mic == AMBER {
+        AMBER
+    } else {
+        BLUE
+    };
+    for i in 0..all {
+        let at = 60.0 * z + i as f32 * step;
+        let (col, a) = if i < n { (col, 255) } else { (WHITE, 34) };
+        c.round(at as i32, px(890.0), (step - 10.0 * z) as i32, px(100.0), [px(8.0); 4], col, a);
+    }
+}
+
+/// Les appareils, pendant l'allumage et l'extinction : deux colonnes.
+fn list(k: &mut Cache, u: &mut [u8], w: usize, h: usize, title: &str, rows: &[Value]) {
+    let z = h as f32 / 1080.0;
+    let px = |v: f32| (v * z).round() as i32;
+    veil(u, w, h, 0.0, 215);
+    let mut c = Canvas::new(u, w, 0..h);
+    c.text(k, Face::Semi, 96.0 * z, 0.0, 110.0 * z, 160.0 * z, Align::Left, WHITE, title);
+    let lines = rows.len().div_ceil(2).max(1);
+    let (tall, gap) = (((1080.0 - 280.0 - 60.0) / lines as f32 - 24.0).min(162.0), 24.0);
+    let wide = (w as f32 / z - 220.0 - gap) / 2.0;
+    for (i, r) in rows.iter().enumerate() {
+        let get = |k: &str| r[k].as_str().unwrap_or_default();
+        let (x, y) = (110.0 + (i % 2) as f32 * (wide + gap), 280.0 + (i / 2) as f32 * (tall + gap));
+        let warn = get("state") == "warn";
+        let (back, a) = if warn { (AMBER, 60) } else { (WHITE, 24) };
+        c.round(px(x), px(y), px(wide), px(tall), [px(32.0); 4], back, a);
+        let (l, room) = ((x + 44.0) * z, (wide - 170.0) * z);
+        let name = k.clip(Face::Semi, 44.0 * z, 0.0, get("name"), room);
+        c.text(k, Face::Semi, 44.0 * z, 0.0, l, (y + tall * 0.37) * z, Align::Left, WHITE, &name);
+        let text = k.clip(Face::Semi, 32.0 * z, 0.0, get("text"), room);
+        c.text(
+            k,
+            Face::Semi,
+            32.0 * z,
+            0.0,
+            l,
+            (y + tall * 0.7) * z,
+            Align::Left,
+            if warn { AMBER } else { SOFT },
+            &text,
+        );
+        let (sign, ink) = match get("state") {
+            "ok" => (Icon::Check, GREEN),
+            "warn" => (Icon::Warn, AMBER),
+            _ => (Icon::Redo, SOFT),
+        };
+        c.icon(k, sign, (x + wide - 86.0) * z, (y + tall / 2.0) * z, 44.0 * z, ink);
+    }
 }
 
 /// Le programme plein écran, et une ligne en bas : écoulé, où l'on en est, restant.
@@ -269,6 +428,10 @@ mod tests {
             json!({ "roll": { "at": now - 60_000, "live": true }, "when": { "minutes": 30 }, "next": "Yann" }),
             json!({ "roll": { "at": now - 60_000 }, "redo": { "question": true, "text": "Pourquoi ? ".repeat(30) } }),
             json!({ "ended": now - 1000 }),
+            json!({ "power": { "mode": "starting", "rows": [
+                { "name": "Lumières", "state": "ok", "text": "Ambiance Débat" },
+                { "name": "Caméras", "state": "wait", "text": "Cam 2 s’allume" },
+                { "name": "HyperDeck 2", "state": "warn", "text": "Pas de disque" }] } }),
         ];
         let mut k = Cache::default();
         for (w, h) in [(1920, 1080), (1280, 720)] {
@@ -280,6 +443,15 @@ mod tests {
                 if let Ok(d) = std::env::var("STUDIO_SHOTS") {
                     std::fs::write(format!("{d}/{i}-{h}.uyvy"), &u).unwrap();
                 }
+            }
+            let v = strata_mxl::Video { width: w as u32, height: h as u32, rate: (50, 1), interlaced: false };
+            let p = mix::pic(&mix::neutral(&v), &v, None);
+            let t = json!({ "name": "Karim Benali", "role": "Économiste", "shot": "Cam 3", "cam": "c", "state": "low", "light": "" });
+            let mut u = vec![0; w * h * 2];
+            face(&mut k, &mut u, w, &p, &t, -30.0);
+            assert!(u.as_chunks::<4>().0.iter().any(|b| b[1] > 200));
+            if let Ok(d) = std::env::var("STUDIO_SHOTS") {
+                std::fs::write(format!("{d}/face-{h}.uyvy"), &u).unwrap();
             }
         }
     }

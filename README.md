@@ -2,28 +2,38 @@
 
 La réalisation automatique d'une émission de plateau : Studio écoute les micros et choisit la caméra. Un plugin du Core.
 
+- **Allumer, éteindre** : un studio au repos ne commande rien. Allumé, il met les lumières, réveille les caméras, charge
+  la configuration du mélangeur, ouvre les micros, vérifie la place ; la liste dit ce qui ne répond pas, et on peut
+  continuer sans. Éteint, tout revient à son état de base. Il s'éteint seul après un temps sans préparation ni tournage.
+- **Le mélangeur** (vMix, ATEM) : les coupes automatiques se font dessus. Une coupe faite dessus à la main donne la main à
+  la réalisation, jusqu'à « Reprendre en automatique ». Sans mélangeur, Studio fabrique lui-même le PGM et le CLEAN.
 - **Le parcours du journaliste** (la page d'accueil, pensée pour une tablette) : choisir l'émission, dire qui est là,
   essayer chacun, tourner. « On la refait » retrouve la question à reprendre et retire l'essai raté ; « Bon moment »
   garde un extrait vertical. À la fin, on relit, on valide : l'émission montée et ses extraits sont fabriqués.
   « Tourner maintenant » part sans rien préparer, avec le plateau tel qu'il était la dernière fois. Le jour et les
   invités prévus viennent de Newsroom, s'il est là.
-- **L'écran de retour** : pendant les essais, la personne et la consigne ; pendant le tournage, le programme plein écran,
+- **L'écran de contrôle** : pendant les essais, la personne et la consigne ; pendant le tournage, le programme plein écran,
   le temps écoulé et le temps restant. Une adresse publique (`/e/<code>`) ou une sortie du serveur (SDI, NDI, 2110).
-- **Le Stream Deck** du studio, branché sur le réseau : essayer, commencer, choisir une caméra, refaire, terminer.
+- **Pendant le tournage** : l'ordinateur en grand ou à côté de la personne, les jingles (micros coupés le temps qu'ils
+  passent), les invités de Call à faire entrer ou sortir, l'ambiance de lumière.
+- **Le Stream Deck** du studio, branché sur le réseau : allumer, essayer, commencer, choisir une caméra, refaire, terminer.
 - **Préparer** : qui est à table, sa caméra, son micro ; les invités à distance ; ce qui s'enregistre, se diffuse, et
   l'habillage. Une liste vérifie tout, et un essai fait parler chacun à son tour. Une émission se reprend d'une fois
   sur l'autre.
 - **Direct** : l'antenne, le plan suivant et sa raison, les caméras, qui parle, les décisions. Automatique (rythme posé,
   normal ou vif) ou manuel ; un clic sur une caméra, une touche 1 à 9 ou Espace prend la main sur un plan, et
   l'automatique reprend.
-- **Enregistrements** : l'émission finie, sans habillage, chaque caméra, chaque micro, une version verticale. Tous les
+- **Enregistrements** : PGM, CLEAN, chaque caméra, chaque micro, une version verticale, une version MP3, et un projet de
+  montage pour Premiere et DaVinci où les coupes sont déjà faites. Les HyperDeck et l'enregistrement du mélangeur partent
+  en même temps ; les fichiers des HyperDeck sont copiés ensuite. Tous les
   fichiers commencent et finissent à la même image : ils se superposent au montage. Lire, télécharger, envoyer vers un
   serveur du Core.
 - **Habillage** : l'image de Graphics par-dessus le programme, et le nom de chacun la première fois qu'il est seul à
   l'image.
 
 Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio) : leur nom, leur numéro, leurs caméras fixes ou motorisées
-(Sony FR7, BRC-AM7), ce qui les commande, leur écran de retour. Chacun a ses émissions, ses enregistrements et son bloc
+(Sony FR7, BRC-AM7), leur mélangeur, leurs enregistreurs, leurs lumières, ce qui les commande, leur écran de contrôle, et
+ce qui se passe à l'allumage et à la fin. Chacun a ses émissions, ses enregistrements et son bloc
 dans le Routage. Une caméra motorisée se cadre au doigt pendant l'essai ; le cadre se garde avec la place. Dans la
 caméra, VISCA over IP doit être allumé.
 

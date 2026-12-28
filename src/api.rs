@@ -7,6 +7,7 @@ use axum::{
     routing::{delete, get, patch, post},
     Json, Router,
 };
+use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::{
@@ -19,13 +20,13 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 use crate::{
-    bad, blocking,
+    bad, blocking, calls,
     core::Hand,
     dests, dress, engine, finish, guide,
     hub::{Hub, Room},
-    live, mix,
-    model::{clean, Config, Input, Person, Show, RECORDS},
-    new_id, now_ms, rec, screen, takes,
+    insert, live, mix,
+    model::{clean, Config, Jingle, Person, Show, RECORDS},
+    new_id, now_ms, power, rec, rig, screen, takes,
     user::{self, User},
     ApiResult, App,
 };
@@ -52,6 +53,14 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/guide/hold", post(hold))
         .route("/api/shows/{id}/invites", post(invite))
         .route("/api/shows/{id}/invites/{person}", get(link).delete(uninvite))
+        .route("/api/shows/{id}/jingles", post(add_jingle).layer(axum::extract::DefaultBodyLimit::disable()))
+        .route("/api/power", post(power))
+        .route("/api/auto", post(auto))
+        .route("/api/computer", post(computer))
+        .route("/api/jingle", post(jingle))
+        .route("/api/lights", post(lights))
+        .route("/api/guests/{guest}", post(guest))
+        .route("/api/guests/{guest}/snap", get(guest_snap))
         .route("/api/screen", get(address).post(readdress))
         .route("/api/still", get(still).put(set_still).delete(drop_still))
         .route("/api/takes/{id}", get(one).delete(remove))
@@ -63,6 +72,9 @@ pub fn routes() -> Router<Arc<Hub>> {
         // L'image d'attente est une photo.
         .layer(axum::extract::DefaultBodyLimit::max(24 << 20))
 }
+
+/// Le plus gros jingle.
+const JINGLE_MAX: usize = 4 << 30;
 
 fn gone() -> (StatusCode, String) {
     (StatusCode::NOT_FOUND, "this is no longer here".into())
@@ -97,7 +109,7 @@ fn view(app: &App) -> Value {
         .map(|i| {
             let f = app.feeds.get(&i.id);
             let (video, audio) = f.as_ref().map_or((false, false), |f| (f.source.video.is_some(), !f.source.audio.is_empty()));
-            json!({ "id": i.id, "name": i.name, "video": video, "audio": audio, "ok": a.signal.contains(&i.id), "moves": app.heads.online(&i.id),
+            json!({ "id": i.id, "name": i.name, "video": video, "audio": audio, "ok": a.signal.contains(&i.id), "moves": app.heads.online(&i.id), "extra": rig::is_extra(&i.id),
                 "channels": f.map_or(0, |f| f.levels.read().unwrap().len()), "app": i.source.split('/').nth(1).filter(|_| i.source.starts_with("plugin/")) })
         })
         .collect();
@@ -118,7 +130,30 @@ fn view(app: &App) -> Value {
     };
     let all = app.profiles.read().unwrap().clone();
     let v = *app.out.video.lock().unwrap();
+    let st = app.studio();
+    let pc = insert::computer(app);
+    // Le mélangeur, sans son adresse ; ses entrées, par ce qu'elles portent.
+    let desk = st.mixer.on().then(|| {
+        let s = app.desk.seen();
+        json!({ "kind": st.mixer.kind, "name": s.detail, "online": s.online, "error": s.error })
+    });
+    let recorders = app.recorders.lock().unwrap().clone();
+    let decks = st.recorders.iter().map(|r| {
+        let s = recorders.get(&r.id).map(|d| d.seen());
+        json!({ "id": r.id, "name": r.name, "online": s.as_ref().is_some_and(|s| s.online), "recording": s.as_ref().and_then(|s| s.recording),
+            "error": s.map(|s| s.error).unwrap_or_default() })
+    });
     json!({
+        "power": power::view(app),
+        "mixer": desk,
+        "lead": app.lead_view(),
+        "insert": app.insert.view(),
+        "computer": pc.as_ref().map(|id| json!({ "input": id, "ok": app.air.lock().unwrap().signal.contains(id), "linked": c.input(id).is_some_and(|i| !i.source.is_empty()) })),
+        "lights": (!st.lights.kind.is_empty()).then(|| json!({ "on": *app.scene.lock().unwrap(), "error": *app.dark.lock().unwrap(),
+            "scenes": st.lights.scenes.iter().map(|s| json!({ "id": s.id, "name": s.name })).collect::<Vec<_>>() })),
+        "guests": calls::view(app),
+        "decks": decks.collect::<Vec<_>>(),
+        "store": app.servers.read().unwrap().iter().find(|s| s["id"] == st.store.server.as_str()).map(|s| json!({ "name": s["name"], "dir": st.store.dir })),
         "inputs": inputs,
         "shows": c.shows.iter().map(|s| json!({ "id": s.id, "name": s.name, "last": s.last, "minutes": s.minutes, "quick": s.quick,
             "people": s.people.iter().map(|p| &p.name).collect::<Vec<_>>(), "cam": s.people.first().map(|p| &p.cam) })).collect::<Vec<_>>(),
@@ -267,7 +302,10 @@ async fn drop_show(Room(s): Room, me: User, Path(id): Path<String>) -> ApiResult
 fn right(k: &str) -> Option<&'static str> {
     Some(match k {
         "name" => user::SHOWS,
-        "people" | "free" | "minutes" | "off" | "sound" => user::PEOPLE,
+        "people" | "free" | "minutes" | "off" | "rare" | "sound" => user::PEOPLE,
+        "computer" => user::COMPUTER,
+        "jingles" => user::JINGLES,
+        "lights" => user::LIGHTS,
         "pace" | "manual" => user::PACE,
         "record" => user::RECORD,
         "send" => user::SEND,
@@ -290,7 +328,13 @@ fn fix(s: &mut Show) -> Result<(), String> {
     if s.name.is_empty() {
         return Err("a name is needed".into());
     }
-    if s.people.len() > 16 || s.free.len() > 16 || s.send.len() > 50 || s.off.len() > 64 {
+    if s.people.len() > 16
+        || s.free.len() > 16
+        || s.send.len() > 50
+        || s.off.len() > 64
+        || s.rare.len() > 64
+        || s.jingles.len() > 40
+    {
         return Err("this is too many".into());
     }
     for p in &mut s.people {
@@ -309,6 +353,13 @@ fn fix(s: &mut Show) -> Result<(), String> {
     if !["calm", "normal", "fast"].contains(&s.pace.as_str()) {
         s.pace = "normal".into();
     }
+    if insert::Doc::of(&s.computer) == insert::Doc::Off {
+        s.computer = "full".into();
+    }
+    s.jingles.iter_mut().for_each(|j| j.name = clean(&j.name, 60));
+    // Jamais l'emporte sur parfois.
+    let off = std::mem::take(&mut s.rare);
+    s.rare = off.into_iter().filter(|c| !s.off.contains(c)).collect();
     s.record.retain(|r| RECORDS.contains(&r.as_str()));
     Ok(())
 }
@@ -330,6 +381,8 @@ async fn edit(
     if b.contains_key("record") {
         free(&s)?;
     }
+    let scene = b.get("lights").and_then(|v| v.as_str()).map(str::to_string);
+    let jingles = b.contains_key("jingles");
     s.change(|c| {
         let x = c.shows.iter_mut().find(|x| x.id == id).ok_or("this is no longer here")?;
         let mut v = serde_json::to_value(&*x).map_err(|e| e.to_string())?;
@@ -337,12 +390,157 @@ async fn edit(
             v[k] = n;
         }
         let mut new: Show = serde_json::from_value(v).map_err(|_| "this setting is not valid".to_string())?;
+        // Un jingle se garde, se renomme, se range ; son fichier ne vient que d'un envoi.
+        new.jingles.retain_mut(|j| {
+            let was = x.jingles.iter().find(|w| w.id == j.id);
+            was.is_some_and(|w| {
+                *j = Jingle { name: std::mem::take(&mut j.name), mute: j.mute, ..w.clone() };
+                true
+            })
+        });
         fix(&mut new)?;
         *x = new;
         Ok(())
     })?;
     s.dests.wake.ring();
+    if jingles {
+        insert::sweep(&s.data_dir, &s.config().shows);
+    }
+    // Le studio est allumé : l'ambiance choisie se voit tout de suite.
+    if let Some(l) = scene.filter(|l| !l.is_empty() && s.lit() && me.airs(&s)) {
+        blocking(move || s.light(&l)).await?.map_err(clash)?;
+    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Sent {
+    name: String,
+}
+
+/// Un jingle : le fichier, au fil de l'eau.
+async fn add_jingle(
+    Room(s): Room,
+    me: User,
+    Path(id): Path<String>,
+    Query(q): Query<Sent>,
+    b: Body,
+) -> ApiResult<StatusCode> {
+    me.need(user::JINGLES)?;
+    if !s.config().shows.iter().any(|x| x.id == id && x.jingles.len() < 40) {
+        return Err(gone());
+    }
+    let (stem, ext) = q.name.rsplit_once('.').unwrap_or((&q.name, ""));
+    let ext: String = ext.chars().filter(char::is_ascii_alphanumeric).take(5).collect::<String>().to_lowercase();
+    let mut j = Jingle { id: new_id(), name: clean(stem, 60), mute: true, ..Jingle::default() };
+    j.file = format!("{}.{}", j.id, if ext.is_empty() { "bin" } else { &ext });
+    let file = insert::folder(&s.data_dir).join(&j.file);
+    let r = receive(&file, b).await;
+    let f = file.clone();
+    let got = match r {
+        Ok(()) => blocking(move || insert::read(&f)).await?.map_err(|e| bad(&e)),
+        Err(e) => Err(bad(&e)),
+    };
+    let kept = got.and_then(|(ms, video)| {
+        (j.ms, j.video) = (ms, video);
+        s.change(|c| {
+            c.shows.iter_mut().find(|x| x.id == id).ok_or("this is no longer here")?.jingles.push(j);
+            Ok(())
+        })
+    });
+    if kept.is_err() {
+        let _ = std::fs::remove_file(&file);
+    }
+    kept.map(|_| StatusCode::NO_CONTENT)
+}
+
+async fn receive(to: &std::path::Path, b: Body) -> Result<(), String> {
+    use std::io::Write;
+    std::fs::create_dir_all(to.parent().unwrap_or(to)).map_err(|e| e.to_string())?;
+    let mut f = std::fs::File::create(to).map_err(|e| e.to_string())?;
+    let (mut b, mut n) = (b.into_data_stream(), 0);
+    while let Some(c) = b.next().await {
+        let c = c.map_err(|_| "the file did not arrive whole".to_string())?;
+        n += c.len();
+        if n > JINGLE_MAX {
+            return Err("this file is too big".into());
+        }
+        f.write_all(&c).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Allume ou éteint le studio ; réessaie, ou continue sans ce qui manque.
+#[derive(Deserialize)]
+struct Do {
+    /// `on`, `again`, `skip`, `off`, `stay`.
+    what: String,
+}
+
+async fn power(Room(s): Room, me: User, Json(b): Json<Do>) -> ApiResult<StatusCode> {
+    me.need_air(&s, user::POWER)?;
+    blocking(move || power::act(&s, &b.what)).await?.map_err(clash)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// L'automatique reprend la main.
+async fn auto(Room(s): Room, me: User) -> ApiResult<StatusCode> {
+    me.need_air(&s, user::PACE)?;
+    engine::auto(&s)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Show1 {
+    /// `full`, `side` ; vide : retiré.
+    #[serde(default)]
+    how: String,
+}
+
+async fn computer(Room(s): Room, me: User, Json(b): Json<Show1>) -> ApiResult<StatusCode> {
+    me.need_air(&s, user::COMPUTER)?;
+    insert::show(&s, insert::Doc::of(&b.how)).map_err(clash)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Une chose par son identifiant (vide : aucune).
+#[derive(Deserialize)]
+struct Pick {
+    #[serde(default)]
+    id: String,
+}
+
+async fn jingle(Room(s): Room, me: User, Json(b): Json<Pick>) -> ApiResult<StatusCode> {
+    me.need_air(&s, user::JINGLE)?;
+    blocking(move || insert::play(&s, &b.id)).await?.map_err(clash)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn lights(Room(s): Room, me: User, Json(b): Json<Pick>) -> ApiResult<StatusCode> {
+    me.need_air(&s, user::LIGHTS)?;
+    blocking(move || s.light(&b.id)).await?.map_err(clash)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct In {
+    #[serde(rename = "in")]
+    enter: bool,
+}
+
+async fn guest(Room(s): Room, me: User, Path(id): Path<String>, Json(b): Json<In>) -> ApiResult<StatusCode> {
+    me.need_air(&s, user::GUESTS)?;
+    let go = if b.enter { calls::enter } else { calls::leave };
+    blocking(move || go(&s, &id, &hand(&me))).await?.map_err(|e| if e.0 == 409 { clash(e.1) } else { call(e) })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn guest_snap(Room(s): Room, _me: User, Path(id): Path<String>) -> ApiResult<Response> {
+    let b = blocking(move || calls::snap(&s, &id)).await?.ok_or_else(gone)?;
+    let mut r = Response::new(Body::from(b));
+    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(r)
 }
 
 #[derive(Deserialize)]
@@ -507,8 +705,7 @@ async fn invite(Room(s): Room, me: User, Path(id): Path<String>, Json(b): Json<G
         let c = s.config();
         let x = c.shows.iter().find(|x| x.id == id).ok_or_else(gone)?;
         let used = |i: &str| x.people.iter().any(|p| p.cam == i);
-        let canal = |i: &Input| i.source.strip_prefix("plugin/call/")?.split('/').next()?.parse::<u8>().ok();
-        let place = c.inputs.iter().filter(|i| !used(&i.id)).find_map(|i| Some((i.id.clone(), canal(i)?)));
+        let place = c.inputs.iter().filter(|i| !used(&i.id)).find_map(|i| Some((i.id.clone(), calls::canal(i)?)));
         let (input, n) = place.ok_or_else(|| bad("no call channel is free"))?;
         let ask = json!({ "name": name, "role": role, "target": n, "show": x.name });
         let v = s.core.ask("call", "POST", "/api/invites", Some(&ask), Some(&hand(&me))).map_err(call)?;
@@ -716,10 +913,9 @@ async fn file(
 ) -> ApiResult<Response> {
     me.need(if what == "file" { user::DOWNLOAD } else { user::FILES })?;
     let (p, t, i) = s.takes.path(&id, &item).ok_or_else(gone)?;
-    let ext = p.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
     let mut a = serve(p, r).await;
     if what == "file" {
-        let name = takes::file_name(&format!("{} - {}", t.name, i.name), &ext);
+        let name = takes::sent_name(&t, &i);
         if let Ok(h) = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{}", percent(&name))) {
             a.headers_mut().insert(header::CONTENT_DISPOSITION, h);
         }

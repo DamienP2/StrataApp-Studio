@@ -1,4 +1,4 @@
-// Les réglages : les profils d'encodage du Core, l'image d'attente, l'écran de retour.
+// Les réglages : les profils d'encodage du Core, l'image d'attente, l'écran de contrôle.
 import { useEffect, useRef, useState } from 'react';
 import { Dropdown, Modal, confirmDialog, toast } from '@strata/ui';
 import { Copy, ExternalLink, ImagePlus, RefreshCw, Trash2 } from 'lucide-react';
@@ -25,7 +25,7 @@ export function Setup({ w, onClose }: { w: State; onClose: () => void }) {
     }
   };
   const fresh = async () => {
-    if (await confirmDialog({ title: 'Changer l’adresse ?', message: 'L’écran de retour s’arrête : il faudra y ouvrir la nouvelle adresse.', confirm: 'Changer', danger: true })) api<{ path: string; still: boolean }>('POST', '/api/screen').then(setScr, report);
+    if (await confirmDialog({ title: 'Changer l’adresse ?', message: 'L’écran de contrôle s’arrête : il faudra y ouvrir la nouvelle adresse.', confirm: 'Changer', danger: true })) api<{ path: string; still: boolean }>('POST', '/api/screen').then(setScr, report);
   };
   const save = () => api('PATCH', '/api/setup', { video, audio }).then(onClose, report);
   return (
@@ -36,7 +36,7 @@ export function Setup({ w, onClose }: { w: State; onClose: () => void }) {
         <p className="muted">{w.programme.format ? `Programme en ${w.programme.format}, le format de la première caméra. ` : ''}Les profils se créent dans le Core.</p>
         <div className="fl"><span>Image d’attente du direct</span><div className="stl">{scr?.still ? <img src={here(`/api/still?${turn}`)} alt="" /> : <i />}<button type="button" className="btn" onClick={() => pick.current?.click()}><ImagePlus size={15} />{scr?.still ? 'Remplacer' : 'Choisir une image'}</button>{scr?.still && <button type="button" className="btn sq" title="Retirer" aria-label="Retirer" onClick={async () => (await confirmDialog({ title: 'Retirer l’image d’attente ?', message: 'Un fond sombre la remplace.', confirm: 'Retirer', danger: true })) && void put()}><Trash2 size={15} /></button>}</div>
           <input ref={pick} type="file" accept="image/png,image/jpeg" hidden onChange={(e) => (e.target.files?.[0] && void put(e.target.files[0]), (e.target.value = ''))} /></div>
-        <div className="fl"><span>Écran de retour</span><div className="stl"><input className="inp" readOnly value={url} onFocus={(e) => e.target.select()} /><button type="button" className="btn sq" title="Copier" aria-label="Copier" onClick={() => void navigator.clipboard.writeText(url).then(() => toast('Adresse copiée'), () => toast('Adresse à copier à la main', 'error'))}><Copy size={15} /></button><a className="btn sq" title="Ouvrir" aria-label="Ouvrir" href={url} target="_blank" rel="noreferrer"><ExternalLink size={15} /></a><button type="button" className="btn sq" title="Changer l’adresse" aria-label="Changer l’adresse" onClick={() => void fresh()}><RefreshCw size={15} /></button></div><p className="muted">À ouvrir en plein écran, sans se connecter.</p></div>
+        <div className="fl"><span>Écran de contrôle</span><div className="stl"><input className="inp" readOnly value={url} onFocus={(e) => e.target.select()} /><button type="button" className="btn sq" title="Copier" aria-label="Copier" onClick={() => void navigator.clipboard.writeText(url).then(() => toast('Adresse copiée'), () => toast('Adresse à copier à la main', 'error'))}><Copy size={15} /></button><a className="btn sq" title="Ouvrir" aria-label="Ouvrir" href={url} target="_blank" rel="noreferrer"><ExternalLink size={15} /></a><button type="button" className="btn sq" title="Changer l’adresse" aria-label="Changer l’adresse" onClick={() => void fresh()}><RefreshCw size={15} /></button></div><p className="muted">À ouvrir en plein écran, sans se connecter.</p></div>
       </div>
     </Modal>
   );

@@ -17,6 +17,7 @@ use strata_mxl::{AudioWriter, Follow, Mxl, Pacer, Video, VideoReader, VideoWrite
 
 use crate::{
     feeds::flow_uuid,
+    insert::{self, Doc},
     key,
     model::{Config, Show},
     now_ms,
@@ -39,7 +40,7 @@ pub struct Out {
     /// Qui veut l'image verticale.
     /// Les images verticales (UYVY, `TALL` de large) de qui les enregistre.
     tall: Mutex<Option<SyncSender<Shot>>>,
-    /// L'écran de retour s'écrit (une sortie du serveur le demande).
+    /// L'écran de contrôle s'écrit (une sortie du serveur le demande).
     pub screen: AtomicBool,
     /// Il sort des images.
     pub alive: AtomicBool,
@@ -71,6 +72,10 @@ impl Out {
 
     pub fn hold(&self, on: bool) {
         self.held.store(on, Ordering::SeqCst);
+    }
+
+    pub fn holds(&self) -> bool {
+        self.held.load(Ordering::SeqCst)
     }
 
     fn holding(&self) -> Option<Arc<Vec<u8>>> {
@@ -134,15 +139,15 @@ pub fn said(v: &Video) -> String {
     format!("{}{}{r}", v.height, if v.interlaced { 'i' } else { 'p' })
 }
 
-/// Une image v210 entière en UYVY, avec ses réductions ; en entrelacé, la trame du haut seule quand `field`.
-fn pic(b: &[u8], v: &Video, field: bool) -> Pic {
+/// Une image v210 en UYVY, avec ses réductions : entière, ou une seule de ses trames.
+pub fn pic(b: &[u8], v: &Video, field: Option<u8>) -> Pic {
     let (w, pitch) = (v.width as usize, strata_mxl::v210_stride(v.width));
-    let step = 1 + field as usize;
-    let mut p = Pic { w, h: v.height as usize, full: true, field: field.then_some(0), ..Pic::default() };
+    let (step, first) = (1 + field.is_some() as usize, field.unwrap_or(0) as usize);
+    let mut p = Pic { w, h: v.height as usize, full: true, field, ..Pic::default() };
     let lines = p.lines();
     p.levels[0].resize(w * 2 * lines, 0);
     for (y, o) in p.levels[0].chunks_mut(w * 2).enumerate() {
-        strata_mxl::v210_to_uyvy(&b[y * step * pitch..][..pitch], o, w);
+        strata_mxl::v210_to_uyvy(&b[(y * step + first) * pitch..][..pitch], o, w);
     }
     for l in 0..2 {
         let (a, b) = (((w >> l) & !1) * 2, ((w >> (l + 1)) & !1) * 2);
@@ -158,7 +163,7 @@ fn pic(b: &[u8], v: &Video, field: bool) -> Pic {
 
 /// L'image d'une autre taille ou d'une autre cadence, au format du programme.
 fn convert(b: &[u8], from: &Video, to: &Video, out: &mut Vec<u8>) {
-    let p = pic(b, from, from.interlaced && !to.interlaced);
+    let p = pic(b, from, (from.interlaced && !to.interlaced).then_some(0));
     let (w, h) = (to.width as usize, to.height as usize);
     let mut u = [128u8, 16].repeat(w * h);
     let (at, crop) = fit(Rect { x: 0, y: 0, w, h }, p.w, p.h, Fit::Fill);
@@ -238,12 +243,7 @@ fn open(app: &App, mxl: &Mxl, v: Video) -> Result<Writers, String> {
             .inspect_err(|e| tracing::warn!("WARN the sound of the programme: {e}"))
             .ok()
     };
-    Ok(Writers {
-        pgm: w("pgm", "Programme")?,
-        clean: w("clean", "Sans habillage")?,
-        sound: [a("pgm", "Programme"), a("clean", "Sans habillage")],
-        v,
-    })
+    Ok(Writers { pgm: w("pgm", "PGM")?, clean: w("clean", "CLEAN")?, sound: [a("pgm", "PGM"), a("clean", "CLEAN")], v })
 }
 
 /// La caméra que montre l'image verticale : celle de qui parle, plutôt que le large.
@@ -294,10 +294,11 @@ pub fn run(app: &Arc<App>) {
     let mut out: Option<Writers> = None;
     let mut pacer = Pacer::new();
     let mut follow: HashMap<String, (String, Follow)> = HashMap::new();
-    let mut ears: HashMap<String, (Vec<String>, Ear)> = HashMap::new();
+    let mut ears = Ears::new();
     let mut mix = Mix::default();
     let (mut raw, mut clean, mut other) = (Vec::new(), Vec::<u8>::new(), Vec::new());
     let (mut fill, mut keyb, mut pgm) = (Vec::new(), Vec::new(), Vec::<u8>::new());
+    let (mut page, mut two, mut gain) = (Vec::<u8>::new(), Vec::<u8>::new(), 1.0f32);
     let (mut last_ok, mut said_e, mut idle) = (0i64, String::new(), 0i64);
     while !app.gone() {
         let c = app.config();
@@ -349,11 +350,26 @@ pub fn run(app: &Arc<App>) {
             follow.get_mut(id).and_then(|(_, f)| f.reader(&mxl)).is_some_and(|r| grab(r, t, &v, raw, b))
         };
         let on = app.air.lock().unwrap().cam.clone();
-        if picture(&on, &mut raw, &mut clean) && clean.len() == frame(&v) {
+        // L'ordinateur en grand prend la place de la caméra ; à côté, il lui en laisse une.
+        let (doc, pc) = (app.insert.doc(), insert::computer(app).unwrap_or_default());
+        let shown = doc != Doc::Off && picture(&pc, &mut raw, &mut page) && page.len() == frame(&v);
+        if shown && doc == Doc::Full {
+            clean.clone_from(&page);
+            last_ok = now_ms();
+        } else if picture(&on, &mut raw, &mut clean) && clean.len() == frame(&v) {
             last_ok = now_ms();
         } else if now_ms() - last_ok > 1000 || clean.len() != frame(&v) {
             // Plus rien depuis une seconde : du noir, pas une image figée.
             clean = black(&v);
+        }
+        if shown && doc == Doc::Side && clean.len() == frame(&v) {
+            insert::beside(&page, &clean, &v, &mut two, &mut other);
+            std::mem::swap(&mut clean, &mut other);
+        }
+        let film = app.insert.picture(&mut other) && other.len() == frame(&v);
+        if film {
+            clean.clone_from(&other);
+            last_ok = now_ms();
         }
         // L'image d'attente : le plateau est caché, l'habillage aussi.
         let hold = app.out.holding().filter(|h| h.len() == frame(&v));
@@ -361,12 +377,12 @@ pub fn run(app: &Arc<App>) {
             clean.copy_from_slice(h);
             last_ok = now_ms();
         }
-        let on = if hold.is_some() { String::new() } else { on };
+        let on = if hold.is_some() || film { String::new() } else { on };
         tall(app, s, &on, at, &v, &clean, &mut raw, &mut other, &mut picture);
         // L'habillage : l'image de Graphics et sa transparence, au même instant.
         pgm.clear();
         pgm.extend_from_slice(&clean);
-        if hold.is_none() && s.dress.on && !s.dress.input.is_empty() {
+        if hold.is_none() && !film && s.dress.on && !s.dress.input.is_empty() {
             dress(app, &mxl, &s.dress.input, t, &v, (&mut raw, &mut fill, &mut keyb), &mut pgm);
         }
         let stride = strata_mxl::v210_stride(v.width);
@@ -382,6 +398,23 @@ pub fn run(app: &Arc<App>) {
         let sample = |i: u64| (i as u128 * 48_000 * den as u128 / num.max(1) as u128) as u64;
         let (from, to) = (sample(at), sample(at + 1 + v.interlaced as u64));
         let mut pcm = sound(app, &mxl, &c, s, &mut ears, &mut mix, from, (to - from) as usize);
+        // Les micros se coupent et reviennent en 40 ms, sans claquement.
+        let goal = if app.insert.mute() { 0.0f32 } else { 1.0 };
+        for f in pcm.as_chunks_mut::<2>().0 {
+            gain += (goal - gain).clamp(-1.0 / 1920.0, 1.0 / 1920.0);
+            f.iter_mut().for_each(|v| *v *= gain);
+        }
+        if shown && s.sound.is_empty() {
+            // Son ordinateur s'entend quand il se voit.
+            let l = listen(app, &mxl, &mut ears, &pc, from, (to - from) as usize);
+            let side = |i: usize| l.get(i).or(l.first());
+            for (i, f) in pcm.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                for (k, o) in f.iter_mut().enumerate() {
+                    *o = (*o + side(k).map_or(0.0, |x| x[i])).clamp(-1.0, 1.0);
+                }
+            }
+        }
+        app.insert.sound(&mut pcm);
         if hold.is_some() {
             pcm.fill(0.0);
         }
@@ -453,6 +486,18 @@ fn dressing(source: &str) -> Option<String> {
     Some(if c.contains('/') { format!("graphics/{c}") } else { format!("graphics/{c}/main") })
 }
 
+type Ears = HashMap<String, (Vec<String>, Ear)>;
+
+/// Le son d'une entrée, pour les échantillons `from` du programme.
+fn listen(app: &App, mxl: &Mxl, ears: &mut Ears, id: &str, from: u64, len: usize) -> Vec<Vec<f32>> {
+    let Some(flows) = app.feeds.get(id).map(|f| f.source.audio.clone()) else { return vec![] };
+    let e = ears.entry(id.into()).or_insert_with(|| (flows.clone(), Ear::new(&flows)));
+    if e.0 != flows {
+        *e = (flows.clone(), Ear::new(&flows));
+    }
+    e.1.read(mxl, from.saturating_sub(LATE_NS * 48 / 1_000_000), len)
+}
+
 /// Le son d'une image : les micros mélangés, ou celui de la console.
 #[allow(clippy::too_many_arguments)]
 fn sound(
@@ -460,24 +505,18 @@ fn sound(
     mxl: &Mxl,
     c: &Config,
     s: &Show,
-    ears: &mut HashMap<String, (Vec<String>, Ear)>,
+    ears: &mut Ears,
     mix: &mut Mix,
     from: u64,
     len: usize,
 ) -> Vec<f32> {
-    let start = from.saturating_sub(LATE_NS * 48 / 1_000_000);
     ears.retain(|id, _| c.input(id).is_some());
     let mut heard: HashMap<String, Vec<Vec<f32>>> = HashMap::new();
     let mut read = |id: &str| -> Vec<Vec<f32>> {
         if let Some(x) = heard.get(id) {
             return x.clone();
         }
-        let Some(flows) = app.feeds.get(id).map(|f| f.source.audio.clone()) else { return vec![] };
-        let e = ears.entry(id.into()).or_insert_with(|| (flows.clone(), Ear::new(&flows)));
-        if e.0 != flows {
-            *e = (flows.clone(), Ear::new(&flows));
-        }
-        let x = e.1.read(mxl, start, len);
+        let x = listen(app, mxl, ears, id, from, len);
         heard.insert(id.into(), x.clone());
         x
     };

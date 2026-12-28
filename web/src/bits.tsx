@@ -1,6 +1,7 @@
 // Ce que partagent les pages : les visages, les niveaux, les images, les noms des plans.
 import { useEffect, useRef, type ReactNode } from 'react';
 import { heard, meter, useView } from './live';
+import { api, report } from './api';
 import type { Input, Person, Show, State } from './types';
 
 const TINT = [['#ff7a93', '#8f1d3a'], ['#6f8cff', '#1c2a4a'], ['#b48cff', '#4b2f86'], ['#4fd6b0', '#1f5a4a'], ['#7fb2ff', '#262a5a'], ['#ffb86b', '#8a4412'], ['#f08bd8', '#6b1d5c'], ['#9ad15a', '#33521a']];
@@ -54,3 +55,14 @@ export const named = (w: State, id: string) => {
 };
 export const hasPicture = (w: State, cam: string) => !!w.inputs.find((i) => i.id === cam)?.ok;
 export const color = (w: State, cam: string) => CAM[Math.max(0, w.inputs.filter((i) => i.video).findIndex((i) => i.id === cam)) % CAM.length];
+
+const MOODS = ['#ffd9a0,#ff9a56 55%,#5b6cff', '#ffe9cf,#f2b782', '#3247c9,#7a3cc2 60%,#1a1440', '#ffffff,#dfe8ff', '#a8f0d0,#2f9e8f 60%,#17405c', '#ffc2d6,#e0547f 60%,#5a2146'];
+/** La pastille d'une ambiance. */
+export const Mood = ({ i, s = 26 }: { i: number; s?: number }) => <i className="mood" style={{ width: s, height: s, background: `linear-gradient(135deg,${MOODS[Math.max(0, i) % MOODS.length]})` }} />;
+
+export const post = (path: string, b?: unknown) => void api('POST', path, b).catch(report);
+/** « 0:15 ». */
+export const short2 = (ms: number) => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};

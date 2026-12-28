@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use strata_mxl::Mxl;
 
 pub use crate::rig::{Camera, Mixer, Recorder, Studio, HOME};
-use crate::{core::Core, day, deck, dests, model, ptz, sony, speech, takes, App, Nudge};
+use crate::{calls, core::Core, day, deck, dests, model, ptz, sony, speech, takes, App, Nudge};
 
 /// Ce que tous les studios partagent.
 pub struct Shared {
@@ -34,6 +34,8 @@ pub struct Shared {
     pub heads: ptz::Heads,
     /// Leurs comptes.
     pub accounts: sony::Accounts,
+    /// Les invités de Call.
+    pub guests: RwLock<Vec<calls::Guest>>,
     wake: Nudge,
     domain: Mutex<Option<String>>,
     mxl: Mutex<(Option<Arc<Mxl>>, Option<String>)>,
@@ -51,6 +53,7 @@ impl Shared {
             busy: Default::default(),
             heads: Default::default(),
             accounts: Default::default(),
+            guests: Default::default(),
             wake: Default::default(),
             domain: Default::default(),
             mxl: Default::default(),
@@ -354,12 +357,18 @@ impl FromRequestParts<Arc<Hub>> for Room {
     type Rejection = (StatusCode, String);
 
     async fn from_request_parts(p: &mut Parts, hub: &Arc<Hub>) -> Result<Room, Self::Rejection> {
-        let no = || (StatusCode::NOT_FOUND, "there is no studio".to_string());
-        if let Some(Pick(id)) = p.extensions.get::<Pick>() {
-            return hub.get(id).map(Room).ok_or_else(no);
+        let app = if let Some(Pick(id)) = p.extensions.get::<Pick>() {
+            hub.get(id)
+        } else {
+            let station = p.headers.get("x-strata-station").and_then(|v| v.to_str().ok()).unwrap_or_default();
+            hub.of_station(station).or_else(|| hub.apps().first().cloned())
+        };
+        let app = app.ok_or((StatusCode::NOT_FOUND, "there is no studio".to_string()))?;
+        // Un geste : le studio sert.
+        if p.method != axum::http::Method::GET {
+            app.touch();
         }
-        let station = p.headers.get("x-strata-station").and_then(|v| v.to_str().ok()).unwrap_or_default();
-        hub.of_station(station).or_else(|| hub.apps().first().cloned()).map(Room).ok_or_else(no)
+        Ok(Room(app))
     }
 }
 

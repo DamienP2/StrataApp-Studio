@@ -74,7 +74,7 @@ fn ffmpeg() -> Command {
 }
 
 /// Lance ffmpeg ; `on` reçoit où il en est (ms).
-fn run(mut c: Command, file: &Path, mut on: impl FnMut(i64)) -> Result<(), String> {
+fn run(c: &mut Command, file: &Path, mut on: impl FnMut(i64)) -> Result<(), String> {
     let mut p = c.args(["-progress", "pipe:1"]).arg(file).stdout(Stdio::piped()).spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             "ffmpeg is not on this server".into()
@@ -264,7 +264,7 @@ pub fn start(app: &Arc<App>, id: &str, by: &str) -> Result<(), String> {
                     .args(rec::output(&f.profile)),
             };
             let to = dir.join(&f.item.file);
-            let r = run(c, &to, |ms| {
+            let r = run(&mut c, &to, |ms| {
                 let p = ((done + ms.clamp(0, len(f))) * 100 / total).min(99) as u8;
                 app.making.lock().unwrap().insert(id.clone(), p);
             });
@@ -287,10 +287,39 @@ pub fn start(app: &Arc<App>, id: &str, by: &str) -> Result<(), String> {
         let state = if bad.is_empty() { "ok" } else { "error" };
         app.takes.edit(&id, |t| t.made = Made { state: state.into(), error: bad.clone() });
         if bad.is_empty() {
+            let mp3 = app.takes.get(&id).is_some_and(|t| t.items.iter().any(|i| i.kind == "mp3"));
+            if mp3 {
+                sound(&app, &id);
+            }
             send(&app, &id);
+            takes::store(&app, &id, |k| ["edit", "extract", "mp3"].contains(&k));
         }
     });
     Ok(())
+}
+
+/// La version MP3 : le son de l'émission montée si elle l'est, sinon de l'émission entière.
+pub fn sound(app: &Arc<App>, id: &str) {
+    let Some(t) = app.takes.get(id) else { return };
+    let edit = t.items.iter().find(|i| i.kind == "edit" && !i.busy && i.size > 0).cloned();
+    let Some(from) = edit.or_else(|| whole(app, &t)) else { return };
+    let name = "Version MP3";
+    let mut item = Item { id: new_id(), name: name.into(), kind: "mp3".into(), ..Item::default() };
+    item.file = takes::file_name(name, "mp3");
+    item.busy = true;
+    let (key, dir) = (item.id.clone(), app.takes.folder(id));
+    let to = dir.join(&item.file);
+    app.takes.edit(id, |t| {
+        t.items.retain(|i| i.kind != "mp3");
+        t.items.push(item);
+    });
+    let mut c = ffmpeg();
+    c.arg("-i").arg(dir.join(&from.file)).args(["-map", "0:a:0", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k"]);
+    let r = run(c.args(["-metadata", &format!("title={}", t.name)]), &to, |_| {});
+    app.takes.item(id, &key, |i| {
+        (i.busy, i.size) = (false, to.metadata().map_or(0, |m| m.len()));
+        i.error = r.err().unwrap_or_default();
+    });
 }
 
 /// Vers le serveur choisi pour l'émission.
@@ -352,7 +381,6 @@ mod tests {
             String::from_utf8_lossy(&o.stdout).trim().to_string()
         };
         fn run(c: &mut Command, to: &Path) {
-            let c = std::mem::replace(c, Command::new("true"));
             let mut last = 0;
             super::run(c, to, |ms| last = ms).unwrap();
             assert!(last > 2000);

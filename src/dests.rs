@@ -13,9 +13,8 @@ use serde_json::{json, Value};
 
 use crate::{hub, model::Show, App, Nudge};
 
-/// Ses canaux. `screen` : l'écran de retour, quand il est branché sur une sortie du serveur.
-pub const CHANNELS: [(&str, &str); 3] =
-    [("pgm", "Programme"), ("clean", "Sans habillage"), ("screen", "Écran de retour")];
+/// Ses canaux. `screen` : l'écran de contrôle, quand il est branché sur une sortie du serveur.
+pub const CHANNELS: [(&str, &str); 3] = [("pgm", "PGM"), ("clean", "CLEAN"), ("screen", "Écran de contrôle")];
 
 /// Le canal de ce studio que prend cette sortie.
 fn channel(studio: &str, d: &Value) -> Option<&'static str> {

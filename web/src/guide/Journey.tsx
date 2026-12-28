@@ -1,13 +1,15 @@
 // Le parcours du journaliste, sur une tablette : l'émission, les invités, le test, le tournage, puis la relecture.
 import { useEffect, useRef, useState } from 'react';
 import { Dropdown, Modal, Switch, TopBar, confirmDialog, toast } from '@strata/ui';
-import { ArrowLeft, ArrowRight, Check, Copy, Link2, Mic, Minus, Plus, Search, Zap } from 'lucide-react';
-import { api, report } from '../api';
+import { ArrowLeft, ArrowRight, Check, Copy, Lightbulb, Link2, Mic, Minus, Plus, Search, Zap } from 'lucide-react';
+import { api, here, report } from '../api';
 import { ShowDialog } from '../Prepare';
-import type { Person, Place, Right, Show, State } from '../types';
+import type { Guest, Person, Place, Right, Show, State } from '../types';
 import { hm, now, useNow } from '../util';
+import { Mood, post } from '../bits';
 import { Av, B, Eye, Level, Steps, asks, first, minutes, useAwake } from './parts';
 import { Aim } from './Aim';
+import { Ending, Rest, Starting, coming } from './Power';
 import { Review } from './Review';
 import { Shoot } from './Shoot';
 import './guide.css';
@@ -26,11 +28,8 @@ const leave = (s: Show, p: Person): Partial<Show> => ({ people: s.people.filter(
 
 function Home({ w, can, end, place, go, resume }: Trip & { go: Go; resume: (id: string) => void }) {
   const [fresh, setFresh] = useState(false);
-  const t = now();
-  // La prochaine d'aujourd'hui, sinon celle qui est ouverte.
-  const soon = Object.entries(w.day).filter(([, d]) => d.end > t).sort((a, b) => a[1].start - b[1].start)[0]?.[0];
   const shows = w.shows.filter((s) => !s.quick).sort((a, b) => b.last - a.last);
-  const x = shows.find((s) => s.id === soon) ?? shows.find((s) => s.id === w.show?.id) ?? shows[0];
+  const x = coming(w);
   const d = x && w.day[x.id];
   const long = d && d.end > d.start ? Math.round((d.end - d.start) / 60000) : x?.minutes;
   const open = async (id: string, min?: number) => {
@@ -136,9 +135,24 @@ function InviteBox({ s, onClose }: { s: Show; onClose: () => void }) {
   );
 }
 
+/** Ce que dit un invité de Call : ce qui lui manque, sinon qu'il attend. */
+export const waits = (g: Guest) => (g.person ? 'Dans l’émission' : g.cam && g.mic ? 'Attend, image et son bons' : g.cam ? 'Règle son micro' : g.mic ? 'Règle sa caméra' : 'Règle son image et son micro');
+/** Son image : en direct s'il a un canal, sinon la dernière que Call a vue. */
+export function Far({ w, g }: { w: State; g: Guest }) {
+  const live = seen(w, g.input);
+  const [n, turn] = useState(0);
+  useEffect(() => {
+    if (live || !g.snap) return;
+    const t = setInterval(() => turn((x) => x + 1), 2000);
+    return () => clearInterval(t);
+  }, [live, g.snap]);
+  return live ? <Eye id={g.input} /> : <div className="pic">{g.snap && <img src={here(`/api/guests/${g.id}/snap?${n}`)} alt="" />}</div>;
+}
+export const enter = (g: Guest, on: boolean) => post(`/api/guests/${g.id}`, { in: on });
+
 const Row = ({ n, sub, end }: { n: string; sub: string; end: React.ReactNode }) => <div className="ln"><Av n={n} /><span><b>{n}</b>{sub && <small>{sub}</small>}</span>{end}</div>;
 
-function Guests({ w, s, can, end, go }: Trip & { s: Show; go: Go }) {
+function Guests({ w, s, can, airs, end, go }: Trip & { s: Show; go: Go }) {
   const [q, setQ] = useState('');
   const [who, setWho] = useState('');
   const [invite, setInvite] = useState(false);
@@ -146,6 +160,7 @@ function Guests({ w, s, can, end, go }: Trip & { s: Show; go: Go }) {
   const may = can('studio.people');
   const here = [...s.people.filter((p) => !p.remote)].sort((a, b) => +b.host - +a.host);
   const away = s.people.filter((p) => p.remote);
+  const calls = w.guests.list.filter((g) => !g.person);
   const n = here.length + s.free.length + (may && !s.free.length ? 1 : 0);
   const at = (i: number) => {
     const a = -Math.PI / 2 + (i / Math.max(1, n)) * 2 * Math.PI;
@@ -174,7 +189,7 @@ function Guests({ w, s, can, end, go }: Trip & { s: Show; go: Go }) {
         <aside>
           {may && <label className="find"><Search size={17} /><input ref={find} value={q} maxLength={60} placeholder="Chercher ou écrire un nom" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && q.trim() && !exact && void add(q, '')} /></label>}
           {!exact && <Row n={q.trim()} sub="Nouvelle personne" end={plus(q.trim(), '')} />}
-          {!q && (away.length > 0 || can('studio.invite')) && <section><h3>À distance</h3>{away.map((x) => <button key={x.id} type="button" className="who" disabled={!may} onClick={() => setWho(x.id)}><Row n={x.name} sub={x.role} end={seen(w, x.cam) ? <span className="st ok">Connecté</span> : <span className="st">Attendu</span>} /></button>)}{can('studio.invite') && <B c="link" onClick={() => setInvite(true)}><Link2 size={17} />Inviter par un lien</B>}</section>}
+          {!q && (away.length > 0 || calls.length > 0 || can('studio.invite')) && <section><h3>À distance</h3>{calls.map((g) => <div key={g.id} className="far1"><Far w={w} g={g} /><div><span><b>{g.name}</b><small>{waits(g)}</small></span>{can('studio.guests') && airs && <B c="main sm" off={!w.guests.linked} title={w.guests.linked ? undefined : 'Aucun canal de Call relié à ce studio dans le Routage'} onClick={() => enter(g, true)}>Faire entrer</B>}</div></div>)}{away.map((x) => <button key={x.id} type="button" className="who" disabled={!may} onClick={() => setWho(x.id)}><Row n={x.name} sub={x.role} end={seen(w, x.cam) ? <span className="st ok">Connecté</span> : <span className="st">Attendu</span>} /></button>)}{can('studio.invite') && <B c="link" onClick={() => setInvite(true)}><Link2 size={17} />Inviter par un lien</B>}</section>}
           {due.length > 0 && <section><h3>Prévus aujourd’hui</h3>{due.slice(0, 5).map((x) => <Row key={x.name} n={x.name} sub={role(x.name)} end={plus(x.name, role(x.name))} />)}</section>}
           {known.length > 0 && <section><h3>Déjà venus</h3>{known.slice(0, q ? 8 : 5).map((x) => <Row key={x.name} n={x.name} sub={x.role} end={plus(x.name, x.role)} />)}</section>}
         </aside>
@@ -252,6 +267,7 @@ function Ready({ w, s, can, airs, end, go }: Trip & { s: Show; go: Go }) {
         <div className="seg"><button type="button" className={on ? '' : 'on'} onClick={() => setLive(false)}>Enregistré</button><button type="button" className={on ? 'on' : ''} disabled={!casts.length} title={casts.length ? undefined : 'Aucune sortie réseau reliée au programme dans le Routage'} onClick={() => setLive(true)}>En direct</button></div>
         <button className="shut" type="button" aria-label={on ? 'Passer en direct' : 'Commencer'} disabled={!!why} onClick={() => (on ? setSure(true) : void start())}><i /></button>
         <h2>{on ? 'Passer en direct' : 'Commencer'}</h2>{why && <p className="mute">{why}</p>}
+        {w.lights && w.lights.scenes.length > 0 && <div className="lums"><span><Lightbulb size={16} />Lumières</span>{w.lights.scenes.map((x, i) => <button key={x.id} type="button" className={w.lights!.on === x.id ? 'on' : ''} disabled={!airs || !can('studio.lights')} onClick={() => post('/api/lights', { id: x.id })}><Mood i={i} s={34} />{x.name}</button>)}</div>}
         <div className="facts">
           <div><small>Émission</small><b>{s.name}</b></div>
           <div><small>Durée prévue</small><b className="dur">{step && <button type="button" aria-label="Moins" onClick={() => min(s.minutes - 5)}><Minus size={15} /></button>}{minutes(s.minutes)}{step && <button type="button" aria-label="Plus" onClick={() => min(s.minutes + 5)}><Plus size={15} /></button>}</b></div>
@@ -303,6 +319,8 @@ export function Journey(t: Trip) {
       {w.guide.count && !(w.roll && w.guide.count.at <= now()) ? <Count {...w.guide.count} stop={undo} />
         : w.roll && s ? <Shoot {...t} s={s} />
         : take ? <Review {...t} id={take} onClose={over} />
+        : w.power.mode === 'starting' ? <Starting {...t} /> : w.power.mode === 'ending' ? <Ending {...t} />
+        : w.power.mode === 'off' ? <Rest {...t} />
         : !s || step === 0 ? <Home {...t} go={setStep} resume={setTake} />
         : step === 1 ? <Guests {...p} /> : step === 2 ? <Try {...p} /> : <Ready {...p} />}
     </div>

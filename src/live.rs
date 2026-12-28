@@ -221,7 +221,7 @@ pub async fn open(Room(app): Room, me: User, ws: WebSocketUpgrade) -> Response {
     ws.max_message_size(64 * 1024).on_upgrade(move |s| show(app, s, ears, true))
 }
 
-/// Pour l'écran de retour : le programme et la caméra de qui s'essaie, sans le son.
+/// Pour l'écran de contrôle : le programme et la caméra de qui s'essaie, sans le son.
 pub fn screen(app: Arc<App>, ws: WebSocketUpgrade) -> Response {
     ws.max_message_size(4 * 1024).on_upgrade(move |s| show(app, s, false, false))
 }

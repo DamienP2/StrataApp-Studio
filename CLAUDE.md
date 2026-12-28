@@ -13,8 +13,14 @@ Rust (axum) + React (`web/`, @strata/ui). Textes et commits en français.
 - `src/takes.rs` : lancer, terminer, les fichiers ; `src/dress.rs` : les noms dans Graphics, au nom de qui a lancé.
 - `src/dests.rs` : les sorties données par le Core ; les diffusions ne partent que pendant le tournage.
 - `src/hub.rs` : les studios réglés dans le Core, un moteur (`App`) par studio ; `/s/<studio>/…` dit lequel.
-- `src/ptz.rs` : les caméras Sony (VISCA over IP) ; `src/deck.rs` : les Stream Deck réseau (port 5343).
-- `src/retour.rs` : l'écran de retour en vidéo, dessiné avec `src/paint.rs` ; `web/src/guide/Stage.tsx` est le même en page.
+- `src/power.rs` : allumer, éteindre, l'extinction seule. Au repos, rien n'est commandé.
+- `src/gear/` : vMix, ATEM, HyperDeck (et son FTP), la console de lumières ; `src/lead.rs` : qui réalise, l'automatique ou
+  quelqu'un sur le mélangeur ; `src/rig.rs` : le studio tel que le Core le règle.
+- `src/insert.rs` : l'ordinateur et les jingles (ouverts d'avance, pour partir aussitôt) ; `src/calls.rs` : les invités de Call.
+- `src/finish.rs`, `src/project.rs` : l'émission montée, le MP3, le projet de montage.
+- Verrous : ne jamais appeler `power::view`, `calls::view`… en tenant `guide`, `air` ou `power` : ils les prennent aussi.
+- `src/ptz.rs`, `src/sony.rs` : les caméras Sony (VISCA over IP, et leur page) ; `src/deck.rs` : les Stream Deck réseau (port 5343).
+- `src/retour.rs` : l'écran de contrôle en vidéo, dessiné avec `src/paint.rs` ; `web/src/guide/Stage.tsx` est le même en page.
 - `src/user.rs` : un droit par geste, les mêmes que dans `strata-app.toml` (un essai compare).
 - `web/src` : `Direct`, `Prepare`, `Takes`, `Setup`.
 

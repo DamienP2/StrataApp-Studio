@@ -1,15 +1,39 @@
 // Après le tournage : l'émission sans les passages refaits. On écoute, on remet, on ajuste, puis on valide.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TopBar } from '@strata/ui';
-import { ArrowRight, Check, Pause, Play, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, Download, Pause, Play, Power, Server, Sparkles } from 'lucide-react';
 import { api, here, report, said } from '../api';
 import type { Mark, Take } from '../types';
+import { size } from '../util';
 import type { Trip } from './Journey';
-import { B, Steps, lasts, mmss, of } from './parts';
+import { Lines, act, type Line } from './Power';
+import { B, Eye, Steps, lasts, mmss, of } from './parts';
 
 const NAME = (m: Mark) => (m.kind === 'hold' ? 'Image d’attente' : m.question ? 'On reprend la question' : 'On reprend la réponse');
 
-export function Review({ w, can, end, id, onClose }: Trip & { id: string; onClose: () => void }) {
+const ICON: Record<string, string> = { pgm: 'pgm', clean: 'clean', cam: 'iso', mic: 'mics', project: 'project', extract: 'extract', mp3: 'mp3', vertical: 'vertical' };
+
+/** Tout ce que laisse le tournage, rangé : les caméras et les micros ensemble, les extraits ensemble. */
+function files(t: Take, id: string, may: boolean): Line[] {
+  const l: Line[] = [];
+  const kinds = [...new Set(t.items.map((i) => i.kind))];
+  for (const k of kinds) {
+    const some = t.items.filter((i) => i.kind === k);
+    const many = ['cam', 'mic', 'extract'].includes(k) && some.length > 1;
+    for (const g of many ? [some] : some.map((i) => [i])) {
+      const [i] = g;
+      const lost = g.find((x) => x.error);
+      const bytes = g.reduce((n, x) => n + x.size, 0);
+      const name = !many ? i.name : k === 'cam' ? 'Caméras séparées' : k === 'mic' ? 'Micros séparés' : 'Extraits';
+      const what = many ? `${g.length} fichiers, ${size(bytes)}` : k === 'project' ? 'Pour Premiere et DaVinci, coupes faites' : size(bytes);
+      const link = may && !many && !i.busy && i.size > 0 && <a className="ic" title="Télécharger" aria-label="Télécharger" href={here(`/api/takes/${id}/${i.id}/file`)} download><Download size={17} /></a>;
+      l.push({ id: i.id, icon: ICON[k] ?? k, name, text: lost ? said(lost.error) : g.some((x) => x.busy) ? `En cours${bytes ? `, ${size(bytes)}` : ''}` : what, state: lost ? 'warn' : g.some((x) => x.busy) ? 'wait' : 'ok', end: link || undefined });
+    }
+  }
+  return l;
+}
+
+export function Review({ w, can, airs, end, id, onClose }: Trip & { id: string; onClose: () => void }) {
   const r = w.review.find((x) => x.id === id);
   const [t, setT] = useState<Take | null>(null);
   const [wave, setWave] = useState<{ long: number; peaks: number[] } | null>(null);
@@ -22,6 +46,12 @@ export function Review({ w, can, end, id, onClose }: Trip & { id: string; onClos
   const strip = useRef<HTMLDivElement>(null);
   const read = () => api<Take>('GET', `/api/takes/${id}`).then(setT, (e) => (report(e), onClose()));
   useEffect(() => void read(), [id, r?.ready, r?.state]);
+  // Les copies et les fichiers qui se font encore.
+  useEffect(() => {
+    if (r?.state !== 'ok') return;
+    const k = setInterval(read, 2000);
+    return () => clearInterval(k);
+  }, [id, r?.state]);
   useEffect(() => {
     if (r?.ready) api<{ long: number; peaks: number[] }>('GET', `/api/takes/${id}/wave`).then(setWave, report);
   }, [id, r?.ready]);
@@ -110,9 +140,17 @@ export function Review({ w, can, end, id, onClose }: Trip & { id: string; onClos
   const pc = (ms: number) => `${(ms / long) * 100}%`;
   const shown = tab === 'cuts' ? cuts : good;
   const place = solo.current ? at : at - gone.reduce((n, [a, b]) => n + Math.max(0, Math.min(at, b) - a), 0);
-  if (r?.state === 'ok') return (
-    <div className="tab done"><TopBar module="Studio" end={end}><Steps on={4} /></TopBar><div><span className="okc"><Check size={54} strokeWidth={1.6} /></span><h2>Émission validée</h2><p className="mute">{mmss(kept)}{good.some((m) => m.on) && `, ${good.filter((m) => m.on).length} extrait${good.filter((m) => m.on).length > 1 ? 's' : ''}`}</p><div><B c="soft" onClick={() => (location.hash = 'enregistrements')}>Voir les fichiers</B><B c="main" onClick={onClose}>Accueil<ArrowRight size={18} /></B></div></div></div>
-  );
+  if (r?.state === 'ok') {
+    const show = r.name.replace(/ \d{4}-\d\d-\d\d$/, '');
+    const n = good.filter((m) => m.on).length;
+    return (
+      <div className="tab done"><Eye id="pgm" ok={w.programme.alive} soft c="bg dim" /><TopBar module="Studio" end={end}><Steps on={4} /></TopBar>
+        <div className="lf"><div><span className="over okk"><Check size={18} strokeWidth={2.4} />Tout est enregistré</span><h2>{show} est {w.store ? 'au montage' : 'prêt'}</h2>
+          <p>{mmss(kept)}{n > 0 && `, ${n} extrait${n > 1 ? 's' : ''}`}</p>{w.store && <p className="pth"><Server size={17} />{[w.store.name, ...w.store.dir.split('/').filter(Boolean), show].join(' / ')}</p>}
+          <div className="go3">{can('studio.files') && <B c="soft" onClick={() => (location.hash = 'enregistrements')}>Voir les fichiers</B>}{airs && can('studio.power') && w.power.mode === 'on' ? <><B c="soft" onClick={onClose}>Accueil</B><B c="main" onClick={() => (onClose(), act('off'))}><Power size={18} />Éteindre le studio</B></> : <B c="main" onClick={onClose}>Accueil<ArrowRight size={18} /></B>}</div></div>
+          <div className="onl">{t && <Lines l={files(t, id, can('studio.files.download'))} />}</div></div></div>
+    );
+  }
   return (
     <div className="tab">
       <TopBar module="Studio" end={end}><Steps on={4} /></TopBar>

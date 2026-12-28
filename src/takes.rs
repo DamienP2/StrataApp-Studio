@@ -11,11 +11,15 @@ use serde_json::{json, Value};
 
 use crate::{
     core::{app_id, Hand},
-    dests, dress, mix,
+    dests, dress, finish,
+    gear::Order,
+    insert::Doc,
+    mix,
     model::{self, Show},
-    new_id, now_ms,
+    new_id, now_ms, project,
     rec::{self, Job, Pic, Snd},
-    screen, App,
+    rig::Recorder,
+    screen, speech, App,
 };
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -24,9 +28,11 @@ pub struct Item {
     pub id: String,
     /// « Programme », « Cam 2 », « Micro de Claire ».
     pub name: String,
-    /// Sa place parmi `model::RECORDS`.
+    /// Sa place parmi `model::RECORDS` ; `project`, `deck` (un HyperDeck), `edit`, `extract`.
     pub kind: String,
     pub file: String,
+    /// La caméra filmée.
+    pub cam: String,
     pub size: u64,
     /// Encore en train de s'écrire.
     pub busy: bool,
@@ -58,6 +64,8 @@ pub struct Take {
     /// L'émission, et ce qui s'est passé pendant (ms depuis le début des fichiers).
     pub show: String,
     pub marks: Vec<Mark>,
+    /// Les plans à l'antenne (ms depuis le début des fichiers, la caméra ; vide : autre chose qu'une caméra).
+    pub cuts: Vec<(i64, String)>,
     /// Lancé par le journaliste : à revoir et à valider.
     pub guided: bool,
     pub made: Made,
@@ -98,6 +106,7 @@ pub struct Roll {
     pub live: Option<bool>,
     pub by: String,
     jobs: Vec<(String, Arc<Job>)>,
+    cuts: Vec<(i64, String)>,
 }
 
 pub struct Takes {
@@ -237,6 +246,7 @@ pub fn free(dir: &Path) -> Option<u64> {
 struct Want {
     name: String,
     kind: &'static str,
+    cam: String,
     pic: Option<PicOf>,
     snd: Option<Snd>,
 }
@@ -255,27 +265,46 @@ fn wants(app: &App, s: &Show, guided: bool) -> Vec<Want> {
     let on = |k: &str| s.record.iter().any(|r| r == k) || (guided && k == "pgm") || (upright && k == "vertical");
     let mut l = vec![];
     let ours = |id: &str| Snd(vec![format!("{}/audio", app.flow(id))], None, 0);
-    for (kind, id, name) in [("pgm", "pgm", "Émission"), ("clean", "clean", "Sans habillage")] {
-        if on(kind) {
-            let kind = if kind == "pgm" { "pgm" } else { "clean" };
-            l.push(Want { name: name.into(), kind, pic: Some(PicOf::Programme(id)), snd: Some(ours(id)) });
+    let st = app.studio();
+    for (kind, name, back) in [("pgm", "PGM", "mpgm"), ("clean", "CLEAN", "mclean")] {
+        if !on(kind) && !(kind == "pgm" && on("mp3")) {
+            continue;
         }
+        // Ce que sort le mélangeur, s'il arrive sur le serveur ; sinon Studio le fait lui-même.
+        let id = crate::rig::extra(&st.id, back);
+        let feed = app.feeds.get(&id).filter(|_| app.air.lock().unwrap().signal.contains(&id));
+        let (pic, snd) = match feed {
+            Some(f) => {
+                let own = Some(f.source.audio.clone()).filter(|a| !a.is_empty());
+                (PicOf::Cam(id), own.map_or_else(|| ours(kind), |a| Snd(a, None, mix::LATE_NS)))
+            }
+            None => (PicOf::Programme(kind), ours(kind)),
+        };
+        l.push(Want { name: name.into(), kind, cam: String::new(), pic: Some(pic), snd: Some(snd) });
     }
     if on("vertical") {
         l.push(Want {
             name: "Version 9:16".into(),
             kind: "vertical",
+            cam: String::new(),
             pic: Some(PicOf::Tall),
             snd: Some(ours("clean")),
         });
     }
     if on("cams") {
-        for id in app.cams(s) {
+        let pc = crate::insert::computer(app).filter(|id| app.air.lock().unwrap().signal.contains(id));
+        for id in app.cams(s).into_iter().chain(pc) {
             let Some(i) = c.input(&id) else { continue };
             let flows = app.feeds.get(&id).map(|f| f.source.audio.clone()).filter(|a| !a.is_empty());
             // Une caméra sans son garde celui de l'émission : de quoi la caler au montage.
             let snd = flows.map_or_else(|| ours("clean"), |f| Snd(f, None, mix::LATE_NS));
-            l.push(Want { name: i.name.clone(), kind: "cams", pic: Some(PicOf::Cam(id)), snd: Some(snd) });
+            l.push(Want {
+                name: i.name.clone(),
+                kind: "cams",
+                cam: id.clone(),
+                pic: Some(PicOf::Cam(id)),
+                snd: Some(snd),
+            });
         }
     }
     if on("mics") {
@@ -285,7 +314,13 @@ fn wants(app: &App, s: &Show, guided: bool) -> Vec<Want> {
             let Some(f) = app.feeds.get(&p.mic).filter(|_| !seen.contains(&key)) else { continue };
             seen.push(key);
             let snd = Snd(f.source.audio.clone(), Some(p.channel), mix::LATE_NS);
-            l.push(Want { name: format!("Micro de {}", p.first()), kind: "mics", pic: None, snd: Some(snd) });
+            l.push(Want {
+                name: format!("Micro de {}", p.first()),
+                kind: "mics",
+                cam: String::new(),
+                pic: None,
+                snd: Some(snd),
+            });
         }
     }
     l
@@ -368,8 +403,14 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Resul
                 _ => return Err("no encoding profile of the Core fits".into()),
             };
             let key = new_id();
-            let mut item =
-                Item { id: key.clone(), name: w.name.clone(), kind: w.kind.into(), busy: true, ..Item::default() };
+            let mut item = Item {
+                id: key.clone(),
+                name: w.name.clone(),
+                kind: w.kind.into(),
+                cam: w.cam,
+                busy: true,
+                ..Item::default()
+            };
             item.file = file_name(&w.name, &ext);
             for n in 2.. {
                 if t.items.iter().all(|i| i.file != item.file) {
@@ -438,8 +479,12 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Resul
     }
     *app.names.lock().unwrap() = n;
     tracing::info!("{by} started « {} » ({} files)", s.name, jobs.len());
-    *roll = Some(Roll { id, show: s.id.clone(), at, zero, live, by: by.into(), jobs });
+    let title = clip_name(app, &s.name, at);
+    let cuts = vec![(0, app.air.lock().unwrap().cam.clone())];
+    *roll = Some(Roll { id, show: s.id.clone(), at, zero, live, by: by.into(), jobs, cuts });
     drop(roll);
+    crate::power::ready(app);
+    devices(app, |iso| Order::Record { name: title.clone(), iso });
     app.out.hold(false);
     if live.is_none() {
         app.guide.lock().unwrap().begin();
@@ -470,6 +515,9 @@ pub fn stop(app: &App) -> Result<(), String> {
     let r = app.roll.lock().unwrap().take().ok_or("nothing is running")?;
     let at = app.mxl().map_or(1, |m| m.now_ns());
     r.jobs.iter().for_each(|(_, j)| j.stop(at));
+    devices(app, |_| Order::Stop);
+    app.insert.stop();
+    app.insert.show(crate::insert::Doc::Off);
     let end = now_ms();
     app.out.hold(false);
     {
@@ -479,6 +527,7 @@ pub fn stop(app: &App) -> Result<(), String> {
     }
     app.takes.edit(&r.id, |t| {
         t.end = end;
+        t.cuts = r.cuts.clone();
         // Une reprise jamais dite : ce qui était à refaire est retiré jusqu'au bout.
         t.marks.iter_mut().filter(|m| m.to == 0 || m.to > end - r.zero).for_each(|m| m.to = end - r.zero);
     });
@@ -489,7 +538,9 @@ pub fn stop(app: &App) -> Result<(), String> {
 
 /// Termine, et laisse au direct le temps de finir.
 pub fn over(app: &Arc<App>) -> Result<(), String> {
+    let id = app.roll.lock().unwrap().as_ref().map(|r| r.id.clone()).unwrap_or_default();
     stop(app)?;
+    after(app, &id);
     if app.dests.ahead.load(std::sync::atomic::Ordering::SeqCst) {
         crate::guide::tail(app);
     }
@@ -550,6 +601,172 @@ pub fn view(app: &App) -> Value {
     json!({ "id": r.id, "at": r.at, "zero": r.zero, "live": screen::is_live(app, r.live, app.config().current()), "guided": r.live.is_some(), "show": r.show, "by": r.by, "files": files, "marks": marks })
 }
 
+/// Le nom d'un fichier hors de Studio : téléchargé, ou copié sur un serveur.
+pub fn sent_name(t: &Take, i: &Item) -> String {
+    file_name(&format!("{} - {}", t.name, i.name), i.file.rsplit('.').next().unwrap_or("mp4"))
+}
+
+/// Le nom donné aux appareils qui enregistrent : l'heure le rend unique.
+fn clip_name(app: &App, show: &str, at: i64) -> String {
+    let at = jiff::Timestamp::from_millisecond(at).unwrap_or_default().to_zoned(app.zone.read().unwrap().clone());
+    format!("{show} {}", at.strftime("%Y-%m-%d %Hh%M"))
+}
+
+/// Un ordre aux appareils qui enregistrent avec Studio ; il reçoit s'ils gardent toutes les entrées.
+fn devices(app: &App, order: impl Fn(bool) -> Order) {
+    let l = app.recorders.lock().unwrap();
+    for r in &app.studio().recorders {
+        if r.kind == "mixer" && app.studio().mixer.on() {
+            app.desk.order(order(r.records == "iso"));
+        } else if let Some(d) = l.get(&r.id) {
+            d.order(order(false));
+        }
+    }
+}
+
+/// Le plan à l'antenne, pour le projet de montage.
+pub fn shot(app: &App, cam: &str, now: i64) {
+    let mut r = app.roll.lock().unwrap();
+    let Some(r) = r.as_mut() else { return };
+    let what = match app.insert.doc() {
+        _ if app.insert.film() || app.out.holds() => String::new(),
+        Doc::Off => cam.into(),
+        Doc::Full => crate::insert::computer(app).unwrap_or_default(),
+        Doc::Side => String::new(),
+    };
+    if r.cuts.last().is_none_or(|c| c.1 != what) {
+        r.cuts.push((now - r.zero, what));
+    }
+}
+
+/// Une fois les fichiers fermés : le MP3, le projet de montage, les fichiers des HyperDeck, puis la copie.
+fn after(app: &Arc<App>, id: &str) {
+    let (app, id) = (app.clone(), id.to_string());
+    std::thread::spawn(move || {
+        speech::gentle();
+        let ready = || app.takes.get(&id).is_some_and(|t| t.items.iter().all(|i| !i.busy));
+        for _ in 0..600 {
+            if ready() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let Some(t) = app.takes.get(&id) else { return };
+        if t.items.is_empty() {
+            return;
+        }
+        let c = app.config();
+        let show = c.shows.iter().find(|s| s.id == t.show);
+        if show.is_some_and(|s| s.record.iter().any(|r| r == "mp3")) {
+            finish::sound(&app, &id);
+        }
+        let name = "Projet de montage";
+        let mut item = Item { id: new_id(), name: name.into(), kind: "project".into(), ..Item::default() };
+        item.file = file_name(name, "xml");
+        let file = app.takes.folder(&id).join(&item.file);
+        if let Some(r) = project::write(&app, &t, &file) {
+            item.size = file.metadata().map_or(0, |m| m.len());
+            item.error = r.err().unwrap_or_default();
+            app.takes.edit(&id, |t| t.items.push(item));
+        }
+        store(&app, &id, |k| !["edit", "extract"].contains(&k));
+        if app.studio().power.off.recorders == "copy" {
+            for r in app.studio().recorders.iter().filter(|r| r.kind == "hyperdeck") {
+                fetch(&app, &t, r);
+            }
+        }
+    });
+}
+
+/// Où vont les fichiers d'un studio : le serveur réglé dans le Core, un dossier par émission et par jour. Une émission
+/// qui a sa propre copie garde la sienne, à la validation.
+pub fn depot(app: &App, t: &Take) -> Option<(String, String)> {
+    let c = app.config();
+    let s = c.shows.iter().find(|s| s.id == t.show);
+    let st = app.studio();
+    if st.store.server.is_empty() || s.is_some_and(|s| !s.copy.server.is_empty()) {
+        return None;
+    }
+    let part = |n: &str| file_name(n, "").trim_end_matches('.').to_string();
+    let at = jiff::Timestamp::from_millisecond(t.at).ok()?.to_zoned(app.zone.read().unwrap().clone());
+    let show = s.map_or(t.name.clone(), |s| s.name.clone());
+    let dir = [st.store.dir.clone(), part(&show), at.strftime("%Y-%m-%d %Hh%M").to_string()];
+    Some((st.store.server.clone(), dir.into_iter().filter(|d| !d.is_empty()).collect::<Vec<_>>().join("/")))
+}
+
+/// Copie ces fichiers sur le serveur du studio.
+pub fn store(app: &Arc<App>, id: &str, kinds: impl Fn(&str) -> bool) {
+    let Some(t) = app.takes.get(id) else { return };
+    let Some((server, dir)) = depot(app, &t) else { return };
+    for i in t.items.iter().filter(|i| kinds(&i.kind) && !i.busy && i.size > 0) {
+        if let Err(e) = send(app, id, &i.id, &server, &dir) {
+            app.tell(&format!(
+                "{} n’est pas copié : {}",
+                i.name,
+                if e == "this server is not here" { "ce serveur n’est plus dans le Core" } else { &e }
+            ));
+        }
+    }
+}
+
+/// Rapatrie ce qu'a enregistré un HyperDeck pendant ce tournage.
+fn fetch(app: &Arc<App>, t: &Take, r: &Recorder) {
+    let title = app.config().shows.iter().find(|s| s.id == t.show).map_or(t.name.clone(), |s| s.name.clone());
+    let start = crate::gear::plain(&clip_name(app, &title, t.at));
+    let desk = app.recorders.lock().unwrap().get(&r.id).cloned();
+    if desk.is_none_or(|d| !d.online()) {
+        app.tell(&format!("{} ne répond pas : son fichier est resté dedans", r.name));
+        return;
+    }
+    // Le temps qu'il ferme son fichier.
+    std::thread::sleep(Duration::from_secs(3));
+    let clips = crate::gear::hyperdeck::clips(r, &start);
+    let l = match clips {
+        Ok(l) if !l.is_empty() => l,
+        Ok(_) => return app.tell(&format!("{} n’a rien enregistré", r.name)),
+        Err(e) => return app.tell(&format!("{} : {e}", r.name)),
+    };
+    for (n, (path, size)) in l.iter().enumerate() {
+        let name = if l.len() > 1 { format!("{} {}", r.name, n + 1) } else { r.name.clone() };
+        let ext = path.rsplit('.').next().unwrap_or("mov").to_lowercase();
+        let item = Item {
+            id: new_id(),
+            file: file_name(&name, &ext),
+            name,
+            kind: "deck".into(),
+            busy: true,
+            ..Item::default()
+        };
+        let (key, to) = (item.id.clone(), app.takes.folder(&t.id).join(&item.file));
+        app.takes.edit(&t.id, |t| t.items.push(item));
+        let pct = |p: u8| {
+            app.making.lock().unwrap().insert(key.clone(), p);
+        };
+        pct(0);
+        let mut last = 0;
+        let got = crate::gear::hyperdeck::bring(r, path, &to, &mut |n| {
+            let p = (n * 100 / (*size).max(1)).min(99) as u8;
+            if p != last {
+                last = p;
+                pct(p);
+            }
+            !*app.full.lock().unwrap() && !app.gone()
+        });
+        app.making.lock().unwrap().remove(&key);
+        if let Err(e) = &got {
+            let _ = std::fs::remove_file(&to);
+            tracing::warn!("WARN {}: {e}", r.address);
+        }
+        app.takes.item(&t.id, &key, |i| {
+            (i.busy, i.size, i.error) =
+                (false, *got.as_ref().unwrap_or(&0), got.as_ref().err().cloned().unwrap_or_default());
+        });
+        if got.is_ok() {
+            store(app, &t.id, |k| k == "deck");
+        }
+    }
+}
+
 /// Copie un fichier sur un serveur du Core, et le suit.
 pub fn send(app: &Arc<App>, take: &str, item: &str, server: &str, dir: &str) -> Result<(), String> {
     let (path, t, i) = app.takes.path(take, item).ok_or("this is no longer here")?;
@@ -565,8 +782,7 @@ pub fn send(app: &Arc<App>, take: &str, item: &str, server: &str, dir: &str) -> 
         i.sent.retain(|s| s.server != server);
         i.sent.push(new);
     });
-    let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-    let ask = json!({ "server": server, "file": path, "dir": dir, "name": file_name(&format!("{} - {}", t.name, i.name), &ext) });
+    let ask = json!({ "server": server, "file": path, "dir": dir, "name": sent_name(&t, &i) });
     let (app, take, item, server) = (app.clone(), take.to_string(), item.to_string(), server.to_string());
     std::thread::spawn(move || {
         let r = copy(&app, &ask);

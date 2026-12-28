@@ -1,5 +1,6 @@
 //! La réalisation automatique : d'après qui parle, le plan à prendre et pourquoi. Rien que des règles, sans horloge
 //! ni image : `step` reçoit l'instant et les voix.
+use std::collections::HashMap;
 
 /// Le rythme (ms) : la durée la plus courte d'un plan ; la plus longue sur la même voix ; le temps qu'une voix doit
 /// tenir pour être prise ; la durée d'un plan d'écoute.
@@ -25,6 +26,8 @@ impl Pace {
 const TOGETHER: i64 = 1200;
 /// Plus personne ne parle depuis ce temps : une respiration.
 const QUIET: i64 = 1800;
+/// Une caméra « parfois » ne revient pas avant.
+const RARE: i64 = 60_000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Who {
@@ -43,6 +46,8 @@ pub struct Shot {
     pub wide: bool,
     /// Elle a une image.
     pub ok: bool,
+    /// Prise de temps en temps seulement.
+    pub rare: bool,
 }
 
 /// Le plateau : ceux qui parlent, ce que voient les caméras.
@@ -106,11 +111,29 @@ pub struct Director {
     turn: i64,
     /// Le dernier dont on a montré la prise de parole.
     shown: Option<usize>,
+    /// Quand chaque caméra a quitté l'antenne.
+    left: HashMap<String, i64>,
 }
 
 impl Director {
+    /// Le plateau sans les caméras « parfois » vues il y a peu ; s'il n'en reste aucune, tel quel.
+    fn fresh(&self, now: i64, set: &Set) -> Set {
+        let mut s = set.clone();
+        for x in s.shots.iter_mut().filter(|x| x.rare && self.on.as_ref() != Some(&x.cam)) {
+            x.ok &= self.left.get(&x.cam).is_none_or(|t| now - t >= RARE);
+        }
+        if s.shots.iter().any(|x| x.ok) {
+            s
+        } else {
+            set.clone()
+        }
+    }
+
     /// Le plan pris, par la réalisation ou à la main.
     pub fn take(&mut self, cam: &str, now: i64) {
+        if let Some(was) = self.on.take().filter(|w| w != cam) {
+            self.left.insert(was, now);
+        }
         self.on = Some(cam.into());
         self.since = now;
         self.turn = now;
@@ -227,6 +250,7 @@ impl Director {
     /// Un pas : les voix de l'instant. Rend le plan à prendre.
     pub fn step(&mut self, now: i64, set: &Set, speaking: &[bool], pace: Pace) -> Option<Cut> {
         self.hear(now, speaking);
+        let set = &self.fresh(now, set);
         let cut = |i: usize, why: String| Cut { cam: set.shots[i].cam.clone(), why };
         let Some(cur) = self.cur(set) else {
             // Rien à l'antenne, ou plus d'image : tout de suite un plan qui en a une.
@@ -255,7 +279,8 @@ impl Director {
     }
 
     /// Le plan qui viendra sans doute.
-    pub fn next(&self, set: &Set) -> Option<Cut> {
+    pub fn next(&self, now: i64, set: &Set) -> Option<Cut> {
+        let set = &self.fresh(now, set);
         let cur = self.cur(set);
         let ok = |i: usize| Some(i) != cur;
         let cut = |(i, why): (usize, String)| Cut { cam: set.shots[i].cam.clone(), why };
@@ -294,6 +319,7 @@ mod tests {
             who: w.to_vec(),
             wide,
             ok: true,
+            rare: false,
         };
         Set {
             people: vec![who("Claire", true), who("Karim", false), who("Sofia", false)],
@@ -344,7 +370,7 @@ mod tests {
         play(&mut d, &s, &mut t, &[(&[0], 6000)]);
         // « Oui », pendant qu'elle parle.
         assert!(play(&mut d, &s, &mut t, &[(&[0, 1], 500), (&[0], 3000)]).is_empty());
-        assert_eq!(d.next(&s).unwrap().why, "Plan large");
+        assert_eq!(d.next(0, &s).unwrap().why, "Plan large");
     }
 
     #[test]
@@ -391,5 +417,16 @@ mod tests {
         play(&mut d, &s, &mut t, &[(&[0], 5000)]);
         let l = play(&mut d, &s, &mut t, &[(&[2], 5000)]);
         assert_eq!((l[0].1.as_str(), l[0].2.as_str()), ("1", "Sofia répond"));
+    }
+
+    #[test]
+    fn a_rare_camera_waits_before_it_comes_back() {
+        let mut s = set();
+        s.shots[1].rare = true;
+        let mut d = Director::default();
+        d.take("2", 0);
+        d.take("3", 5000);
+        let has = |d: &Director, now| d.fresh(now, &s).shots.iter().find(|x| x.cam == "2").is_some_and(|x| x.ok);
+        assert!(!has(&d, 6000) && has(&d, 5000 + RARE));
     }
 }

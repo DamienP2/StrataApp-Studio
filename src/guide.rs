@@ -1,5 +1,5 @@
 //! Le parcours du journaliste : l'essai de chacun, le décompte, « On la refait », « Bon moment », l'image d'attente.
-//! L'écran de retour montre la même chose. Les règles sont ici, sans horloge : `tick` reçoit l'instant et les voix.
+//! L'écran de contrôle montre la même chose. Les règles sont ici, sans horloge : `tick` reçoit l'instant et les voix.
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
@@ -280,7 +280,7 @@ pub fn improvise(app: &App) -> ApiResult<()> {
 pub fn try_out(app: &App, who: &str) {
     {
         let mut g = app.guide.lock().unwrap();
-        // L'écran de retour revient au tournage du jour.
+        // L'écran de contrôle revient au tournage du jour.
         g.ended = 0;
         if !who.is_empty() && g.tests.get(who).is_none_or(|t| t.state != "ok") {
             g.tests.insert(who.into(), Test::fresh());
@@ -442,6 +442,7 @@ pub fn count(app: &Arc<App>, hand: Hand, by: String, live: bool) -> Result<(), S
     if live {
         app.out.prepare(app)?;
     }
+    crate::power::ready(app);
     {
         let mut g = app.guide.lock().unwrap();
         if g.count.is_some() {
@@ -506,7 +507,7 @@ pub fn tail(app: &Arc<App>) {
     });
 }
 
-/// Ce que montrent la tablette et l'écran de retour.
+/// Ce que montrent la tablette et l'écran de contrôle.
 pub fn view(app: &App) -> Value {
     let g = app.guide.lock().unwrap();
     json!({

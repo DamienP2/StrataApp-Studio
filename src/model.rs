@@ -96,8 +96,22 @@ pub struct Dress {
     pub item: String,
 }
 
+/// Un jingle, un générique : son fichier est dans `jingles/` ([`crate::insert`]).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Jingle {
+    pub id: String,
+    pub name: String,
+    pub file: String,
+    pub ms: i64,
+    /// Il a une image.
+    pub video: bool,
+    /// Les micros se coupent pendant.
+    pub mute: bool,
+}
+
 /// Ce qui s'enregistre.
-pub const RECORDS: [&str; 5] = ["pgm", "clean", "cams", "mics", "vertical"];
+pub const RECORDS: [&str; 6] = ["pgm", "mp3", "clean", "cams", "mics", "vertical"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -117,6 +131,13 @@ pub struct Show {
     /// `calm`, `normal`, `fast`.
     pub pace: String,
     pub manual: bool,
+    /// Les caméras que la réalisation ne prend que de temps en temps (`off` : jamais).
+    pub rare: Vec<String>,
+    /// L'ordinateur : `full` (en grand) ou `side` (à côté de la personne).
+    pub computer: String,
+    pub jingles: Vec<Jingle>,
+    /// Son ambiance lumière (une de celles du studio).
+    pub lights: String,
     pub record: Vec<String>,
     /// Les sorties réseau du Core lancées avec le tournage.
     pub send: Vec<String>,
@@ -139,6 +160,10 @@ impl Default for Show {
             sound: String::new(),
             pace: "normal".into(),
             manual: false,
+            rare: vec![],
+            computer: "full".into(),
+            jingles: vec![],
+            lights: String::new(),
             record: ["pgm", "cams", "mics"].map(String::from).to_vec(),
             send: vec![],
             copy: Copy::default(),
@@ -160,8 +185,10 @@ pub struct Config {
     pub audio: String,
     /// Ceux qui sont déjà venus, les derniers d'abord.
     pub known: Vec<Known>,
-    /// Le code de l'écran de retour (`/e/<code>`).
+    /// Le code de l'écran de contrôle (`/e/<code>`).
     pub screen: String,
+    /// Le studio est allumé depuis (ms ; 0 : au repos).
+    pub lit: i64,
 }
 
 impl Config {

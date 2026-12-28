@@ -13,11 +13,12 @@ use crate::{
     director::{Director, Pace, Set, Shot, Who},
     dress,
     feeds::flow_uuid,
-    guide,
+    guide, insert,
+    lead::Taken,
     model::{Config, Show},
-    now_ms,
+    now_ms, takes,
     voice::{mono, rms, Ear, Voices, BLOCK},
-    App,
+    ApiResult, App,
 };
 
 /// Ce que gardent les pistes de la page.
@@ -66,8 +67,21 @@ pub fn cut(app: &App, cam: &str) -> Result<(), String> {
     if !cam.is_empty() && !app.air.lock().unwrap().signal.contains(cam) {
         return Err("this camera has no picture".into());
     }
+    if !cam.is_empty() {
+        app.insert.show(insert::Doc::Off);
+    }
     app.asks.lock().unwrap().push(if cam.is_empty() { Ask::Next } else { Ask::Cut(cam.into()) });
     Ok(())
+}
+
+/// La réalisation automatique reprend, que ce soit au mélangeur ou à la page.
+pub fn auto(app: &App) -> ApiResult<()> {
+    app.resume();
+    app.change(|c| {
+        c.current_mut().into_iter().for_each(|s| s.manual = false);
+        Ok(())
+    })
+    .map(|_| ())
 }
 
 impl Config {
@@ -76,7 +90,13 @@ impl Config {
         let ids = self.pictures().map(|i| i.id.as_str());
         // Une caméra qui ne cadre qu'une place libre ne montre qu'une chaise.
         let chair = |id: &str| s.free.iter().any(|f| f.cam == id) && !s.people.iter().any(|p| p.cam == id);
-        ids.filter(move |id| *id != s.dress.input && !s.off.iter().any(|o| o == id) && !chair(id) && video(id))
+        // Un canal de Call où personne n'est entré n'a rien à montrer.
+        let empty = |id: &str| {
+            self.input(id).is_some_and(|i| crate::calls::canal(i).is_some()) && !s.people.iter().any(|p| p.cam == id)
+        };
+        ids.filter(move |id| {
+            *id != s.dress.input && !s.off.iter().any(|o| o == id) && !chair(id) && !empty(id) && video(id)
+        })
     }
 }
 
@@ -120,6 +140,7 @@ fn set(c: &Config, s: &Show, mics: &[Mic], signal: &HashSet<String>, video: impl
                 who: (0..mics.len()).filter(|i| mics[*i].who.iter().any(sees)).collect(),
                 wide: !assigned,
                 ok: signal.contains(id),
+                rare: s.rare.iter().any(|r| r == id),
             }
         })
         .collect();
@@ -246,16 +267,23 @@ fn step(
     for ask in std::mem::take(&mut *app.asks.lock().unwrap()) {
         let cam = match ask {
             Ask::Cut(c) => Some(c),
-            Ask::Next => d.next(set).map(|c| c.cam),
+            Ask::Next => d.next(now, set).map(|c| c.cam),
         };
         if let Some(c) = cam.filter(|c| set.shots.iter().any(|x| x.cam == *c && x.ok)) {
             d.take(&c, now);
             cut = Some((c, "Choisie à la main".to_string(), true));
         }
     }
+    // Une coupe faite sur le mélangeur : on la suit.
+    let took = app.heed();
+    let lead = app.led();
+    if let (Some(Taken::Cam(c)), Some(l)) = (&took, &lead) {
+        d.take(c, now);
+        cut = Some((c.clone(), format!("Coupe sur {}", l.on), true));
+    }
     // À la main, la réalisation ne reprend la main que si l'image disparaît.
     let lost = d.on.as_ref().is_none_or(|on| !set.shots.iter().any(|x| x.cam == *on && x.ok));
-    if cut.is_none() && (!s.manual || lost) {
+    if cut.is_none() && lead.is_none() && (!s.manual || lost) {
         cut = d.step(now, set, speaking, pace).map(|c| (c.cam, c.why, false));
     } else {
         d.watch(now, speaking, pace);
@@ -280,7 +308,7 @@ fn step(
             dress::shown(app, p);
         }
     }
-    a.next = d.next(set).map(|c| (c.cam, c.why));
+    a.next = d.next(now, set).map(|c| (c.cam, c.why));
     a.speaker = d.speaker.and_then(|i| mics.get(i)?.who.first().cloned());
     let on: HashSet<String> =
         mics.iter().zip(speaking).filter(|(_, s)| **s).flat_map(|(m, _)| m.who.iter().cloned()).collect();
@@ -298,7 +326,11 @@ fn step(
     }
     a.talk.retain(|id, _| s.people.iter().any(|p| p.id == *id));
     a.voices = on;
+    let cam = a.cam.clone();
     drop(a);
+    app.steer(&cam, took.is_some());
+    insert::mics(app);
+    takes::shot(app, &cam, now);
     guide::tick(app, s, now);
 }
 

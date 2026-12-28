@@ -1,4 +1,4 @@
-//! Le dessin (comme dans Multiview) : fonds, textes, pictogrammes, en UYVY 8 bits (BT.709). L'écran de retour et les
+//! Le dessin (comme dans Multiview) : fonds, textes, pictogrammes, en UYVY 8 bits (BT.709). L'écran de contrôle et les
 //! touches des Stream Deck s'en servent.
 use std::{collections::HashMap, ops::Range, sync::OnceLock};
 
@@ -74,6 +74,11 @@ pub enum Icon {
     Hold,
     Live,
     Now,
+    Power,
+    Screen,
+    Music,
+    Check,
+    Warn,
 }
 
 impl Cache {
@@ -202,6 +207,38 @@ impl Cache {
                     l.push([12.0, 12.0, 12.01, 12.0]);
                     l
                 }
+                Icon::Power => {
+                    let mut l = ring(8.0, -50.0, 230.0);
+                    l.push([12.0, 3.0, 12.0, 11.5]);
+                    l
+                }
+                Icon::Screen => vec![
+                    [3.0, 4.0, 21.0, 4.0],
+                    [21.0, 4.0, 21.0, 16.0],
+                    [21.0, 16.0, 3.0, 16.0],
+                    [3.0, 16.0, 3.0, 4.0],
+                    [12.0, 16.0, 12.0, 20.5],
+                    [8.0, 20.5, 16.0, 20.5],
+                ],
+                Icon::Music => {
+                    // Les deux notes : l'anneau, déplacé.
+                    let note = |x: f32, y: f32| {
+                        ring(2.6, 0.0, 360.0)
+                            .into_iter()
+                            .map(move |[a, b, c, d]| [a + x - 12.0, b + y - 12.0, c + x - 12.0, d + y - 12.0])
+                    };
+                    let mut l: Vec<_> = note(6.4, 18.0).chain(note(17.4, 16.0)).collect();
+                    l.extend([[9.0, 18.0, 9.0, 5.5], [9.0, 5.5, 20.0, 3.5], [20.0, 3.5, 20.0, 16.0]]);
+                    l
+                }
+                Icon::Check => vec![[4.5, 12.5, 9.5, 17.5], [9.5, 17.5, 19.5, 7.0]],
+                Icon::Warn => vec![
+                    [12.0, 3.5, 21.5, 20.0],
+                    [21.5, 20.0, 2.5, 20.0],
+                    [2.5, 20.0, 12.0, 3.5],
+                    [12.0, 9.5, 12.0, 13.5],
+                    [12.0, 16.8, 12.01, 16.8],
+                ],
                 Icon::Now => vec![
                     [13.0, 2.5, 4.0, 13.5],
                     [4.0, 13.5, 11.5, 13.5],
@@ -367,7 +404,7 @@ impl<'a> Canvas<'a> {
 }
 
 /// La couverture des `r` premiers points d'une ligne à `dy` du bord.
-fn corner(r: i32, dy: i32) -> Vec<u8> {
+pub fn corner(r: i32, dy: i32) -> Vec<u8> {
     (0..r)
         .map(|i| {
             let (dx, dy) = (r as f32 - i as f32 - 0.5, r as f32 - dy as f32 - 0.5);

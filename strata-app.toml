@@ -8,7 +8,7 @@ stations = ["outputs"]   # par poste (Core › Postes)
 prep = ["outputs"]       # préparer et passer à l'antenne : deux droits
 
 [requires]
-core = ">=0.5.225, <1"
+core = ">=0.5.227, <1"
 
 [run]
 command = "bin/strata-studio"
@@ -34,9 +34,9 @@ path = "/strata/studios"
 path = "/strata/inputs"
 multiple = true
 
-# Par studio : le programme, le même sans habillage, l'écran de retour.
+# Par studio : PGM, CLEAN (sans habillage), l'écran de contrôle.
 [outputs]
-name = "Programme"
+name = "PGM"
 kinds = ["stream", "ndi", "sdi", "2110"]
 channels = "/strata/outputs"
 live = "/strata/live"   # l'émission en cours, pour Multiview
@@ -58,6 +58,13 @@ name = "Envoi des enregistrements"
 id = "studio.access"
 name = "Accès"
 default = true
+
+[[rights]]
+id = "studio.power"
+group = "Pendant l’émission"
+name = "Allumer et éteindre le studio"
+default = false
+was = ["studio.run"]
 
 [[rights]]
 id = "studio.run"
@@ -82,6 +89,34 @@ id = "studio.cut"
 group = "Pendant l’émission"
 name = "Choisir l’image à la main"
 default = false
+
+[[rights]]
+id = "studio.computer"
+group = "Pendant l’émission"
+name = "Montrer l’ordinateur"
+default = false
+was = ["studio.cut", "studio.run"]
+
+[[rights]]
+id = "studio.jingle"
+group = "Pendant l’émission"
+name = "Lancer un jingle"
+default = false
+was = ["studio.cut", "studio.run"]
+
+[[rights]]
+id = "studio.guests"
+group = "Pendant l’émission"
+name = "Faire entrer et sortir les invités"
+default = false
+was = ["studio.invite", "studio.run"]
+
+[[rights]]
+id = "studio.lights"
+group = "Pendant l’émission"
+name = "Changer l’ambiance lumière"
+default = false
+was = ["studio.run", "studio.people"]
 
 [[rights]]
 id = "studio.pace"
@@ -124,6 +159,13 @@ id = "studio.dress"
 group = "Préparation"
 name = "Régler l’habillage"
 default = false
+
+[[rights]]
+id = "studio.jingles"
+group = "Préparation"
+name = "Ajouter et retirer les jingles"
+default = false
+was = ["studio.dress"]
 
 [[rights]]
 id = "studio.shows"
@@ -170,5 +212,5 @@ default = false
 [[rights]]
 id = "studio.setup"
 group = "Réglages"
-name = "Choisir les profils, l’image d’attente et l’écran de retour"
+name = "Choisir les profils, l’image d’attente et l’écran de contrôle"
 default = false
