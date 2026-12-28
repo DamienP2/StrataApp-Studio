@@ -53,6 +53,17 @@ function Count({ at }: { at: number }) {
   return <div className="plx cen"><Eye id="pgm" soft c="far" /><div className="cnt"><Ring r={190} v={left / 5000} /><b>{Math.max(1, Math.ceil(left / 1000))}</b></div><span>On commence</span></div>;
 }
 
+/** Le cadre, la lumière, le micro. Une image qu'on vient de demander a deux secondes pour arriver. */
+function Checks({ image, dim, mic }: { image: boolean; dim: boolean; mic: '' | 'ok' | 'warn' }) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setLate(true), 2000);
+    return () => clearTimeout(t);
+  }, []);
+  const none = late ? 'warn' : '';
+  return <div className="ck1">{([['Cadre', image ? 'ok' : none], ['Lumière', !image ? none : dim ? 'warn' : 'ok'], ['Micro', mic]] as const).map(([a, k]) => <div key={a} className={k === 'warn' ? 'ko' : ''}><Mark s={k} z={30} /><b>{a}</b></div>)}</div>;
+}
+
 function Face({ s, code }: { s: Seen; code: string }) {
   const t = useNow();
   if (s.count && !(s.roll && s.count.at <= now())) return <Count at={s.count.at} />;
@@ -82,7 +93,7 @@ function Face({ s, code }: { s: Seen; code: string }) {
     const mic = state === 'ok' ? 'ok' : ['wait', 'dark'].includes(state) ? '' : 'warn';
     return (
       <div className="plx pst"><div className="big1"><Eye id={cam} ok={image} big /><svg viewBox="0 0 1600 900"><path d="M533 0V900M1067 0V900M0 300H1600M0 600H1600" /></svg>{shot && <span>{shot}</span>}</div>
-        <aside><small>{role}</small><h1>{name}</h1><div className="ck1">{([['Cadre', image ? 'ok' : 'warn'], ['Lumière', image && !dim ? 'ok' : 'warn'], ['Micro', mic]] as const).map(([a, k]) => <div key={a} className={k === 'warn' ? 'ko' : ''}><Mark s={k} z={30} /><b>{a}</b></div>)}</div><p className={warn || dim ? 'warn' : state === 'ok' ? 'ok' : ''}>{say}</p></aside>
+        <aside><small>{role}</small><h1>{name}</h1><Checks key={cam} image={image} dim={!!dim} mic={mic} /><p className={warn || dim ? 'warn' : state === 'ok' ? 'ok' : ''}>{say}</p></aside>
         <Set3 s={s} code={code} c="mini3" view={{ size: 4.5, tilt: 34, cx: 0, cy: 0.02 }} state={{ focus: id, air: cam, lamps: false }} names={(x) => x === id && label(true, 'Ici')} />
         <Level id={id} good={state === 'ok'} /></div>
     );

@@ -400,6 +400,9 @@ impl Config {
                 people: vec![],
                 free: vec![],
                 sources: BTreeMap::new(),
+                // Une caméra écartée ne l'est que dans son émission : une nouvelle les a toutes.
+                off: vec![],
+                rare: vec![],
                 ..like.cloned().unwrap_or_default()
             };
             if new.quick {

@@ -120,7 +120,16 @@ impl Hub {
 
     /// Le nom d'un studio dans une adresse : `voltaire` ; un deuxième du même nom a son numéro.
     pub fn slug(&self, a: &App) -> String {
-        let of = |a: &App| Some(slug(&a.studio().name)).filter(|s| !s.is_empty()).unwrap_or("studio".into());
+        // « Studio Voltaire » : `/studio/voltaire`.
+        let of = |a: &App| {
+            let s = slug(&a.studio().name);
+            let s = s.strip_prefix("studio-").unwrap_or(&s);
+            if s.is_empty() {
+                "studio".into()
+            } else {
+                s.to_string()
+            }
+        };
         let own = of(a);
         let first = self.apps().iter().find(|x| of(x) == own).is_none_or(|x| x.id == a.id);
         if first {

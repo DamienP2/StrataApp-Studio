@@ -22,7 +22,7 @@ export interface Person { id: string; name: string; role: string; host: boolean;
 export type Size = 'tight' | 'mid' | 'loose';
 export type How = 'full' | 'side';
 /** Une émission du jour dans Newsroom ; `show` : la même dans Studio. */
-export interface Plan { id: string; name: string; show: string; start: number; end: number; people: { name: string; role: string; host: boolean }[]; order: string[] }
+export interface Plan { id: string; name: string; show: string; start: number; end: number; people: { name: string; role: string; host: boolean }[] }
 export interface Place { cam: string; mic: string; channel: number; frame?: string; auto?: boolean; size?: Size | ''; seat?: number }
 export interface Dress { input: string; on: boolean; names: boolean; item: string }
 export type Pace = 'calm' | 'normal' | 'fast';

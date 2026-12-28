@@ -7,14 +7,16 @@ La réalisation automatique d'une émission de plateau : Studio écoute les micr
   continuer sans. Éteint, tout revient à son état de base. Il s'éteint seul après un temps sans préparation ni tournage.
 - **Le mélangeur** (vMix, ATEM) : les coupes automatiques se font dessus. Une coupe faite dessus à la main donne la main à
   la réalisation, jusqu'à « Reprendre en automatique ». Sans mélangeur, Studio fabrique lui-même le PGM et le CLEAN.
-- **Le parcours du journaliste** (la page d'accueil, pensée pour une tablette) : choisir l'émission, dire qui est là,
-  essayer chacun, tourner. « On la refait » retrouve la question à reprendre et retire l'essai raté ; « Bon moment »
-  garde un extrait vertical. À la fin, on relit, on valide : l'émission montée et ses extraits sont fabriqués.
-  « Tourner maintenant » part sans rien préparer, avec le plateau tel qu'il était la dernière fois. Le jour et les
-  invités prévus viennent de Newsroom, s'il est là.
-- **L'écran de contrôle** : pendant les essais, la personne et la consigne ; pendant le tournage, le programme plein écran,
-  le temps écoulé et le temps restant. Une adresse publique (`/e/<code>`) ou une sortie du serveur (SDI, NDI, 2110).
-- **Pendant le tournage** : l'ordinateur en grand ou à côté de la personne, les médias (voir plus bas), les invités de Call à faire entrer ou sortir, l'ambiance de lumière.
+- **Le parcours du journaliste** (pensé pour une tablette, `/studio/<nom du studio>`), en six étapes : l'émission (prévue
+  dans Newsroom, déjà préparée, vide, ou « Tourner maintenant » sans rien régler) ; son nom, le nombre de personnes, sa
+  durée si elle en a une, ses autres sources ; la place de chacun ; la caméra de chacun, qui en fait le gros plan, cadrée
+  à la main ou par la caméra elle-même (cadrage automatique des Sony) ; l'essai de chacun ; le tournage.
+  « On la refait » retrouve la question à reprendre et retire l'essai raté ; « Bon moment » garde un extrait vertical.
+  À la fin, on relit, on valide : l'émission montée et ses extraits sont fabriqués.
+- **L'écran de contrôle** : pendant les essais, la caméra de la personne essayée et la consigne ; pendant le tournage, le
+  programme plein écran, le temps écoulé et le temps restant. Chaque studio a la sienne, une adresse publique
+  (`/ecran/<nom>-<code>`, qui se change dans le Core) ou une sortie du serveur (SDI, NDI, 2110).
+- **Pendant le tournage** : les autres sources de l'émission (un ordinateur, un lecteur) en grand ou à côté de la personne, les médias (voir plus bas), les invités de Call à faire entrer ou sortir, l'ambiance de lumière.
 - **Le Stream Deck** du studio, branché sur le réseau : allumer, essayer, commencer, choisir une caméra, refaire, terminer.
 - **Le plateau en 3D** : la table, les personnes à leur place, les caméras, les projecteurs dans l'ambiance du moment et ce
   que montrent les écrans, en direct. Le décor (un fichier GLB) et les emplacements se règlent dans le Core, onglet Plateau
@@ -37,7 +39,7 @@ La réalisation automatique d'une émission de plateau : Studio écoute les micr
 - **Habillage** : l'image de Graphics par-dessus le programme, et le nom de chacun la première fois qu'il est seul à
   l'image.
 
-Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio) : leur nom, leur numéro, leurs caméras fixes ou motorisées
+Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio) : leur nom, leur numéro, leurs caméras (chacune dit si elle est fixe ou motorisée)
 (Sony FR7, BRC-AM7), leur mélangeur, leurs enregistreurs, leurs lumières, ce qui les commande, leur écran de contrôle, et
 ce qui se passe à l'allumage et à la fin. Chacun a ses émissions, ses enregistrements et son bloc
 dans le Routage. Une caméra motorisée se cadre au doigt pendant l'essai ; le cadre se garde avec la place. Dans la
