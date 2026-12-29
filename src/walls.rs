@@ -88,7 +88,7 @@ pub fn send(app: &App, screen: &str, media: &str, repeat: bool) -> Result<(), St
     }
     let c = app.config();
     let j = c.current().and_then(|s| s.jingles.iter().find(|j| j.id == media)).ok_or("this is no longer here")?;
-    if !j.video {
+    if !j.video || j.file.is_empty() {
         return Err("this media has no picture".into());
     }
     let mut a = app.walls.asked.lock().unwrap();

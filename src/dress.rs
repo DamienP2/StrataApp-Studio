@@ -27,6 +27,8 @@ pub struct Item {
     /// « canal/élément ».
     pub id: String,
     pub name: String,
+    /// `name` (un nom, une fonction), `title` (un seul texte), `plain` (rien à écrire).
+    pub kind: &'static str,
     /// Où il se pose : on le retire par sa zone.
     #[serde(skip)]
     pub zone: String,
@@ -83,10 +85,16 @@ pub fn items(core: &Core, hand: &Hand) -> Result<Vec<Item>, No> {
             |k: &str| on["items"].as_array()?.iter().find(|i| i["id"] == k)?["zone"].as_str().map(str::to_string);
         for i in p["rundown"].as_array().into_iter().flatten() {
             let of = |t: &&Value| t["id"] == i["templateId"] || t["id"] == i["template_id"];
-            let Some(f) = p["templates"].as_array().and_then(|l| l.iter().find(of)).and_then(fields) else { continue };
+            let f = p["templates"].as_array().and_then(|l| l.iter().find(of)).and_then(fields);
+            let kind = match &f {
+                Some((_, Some(_))) => "name",
+                Some(_) => "title",
+                None => "plain",
+            };
+            let f = f.unwrap_or_default();
             if let (Some(k), Some(n)) = (i["id"].as_str(), i["name"].as_str()) {
                 let Some(zone) = zone(k) else { continue };
-                out.push(Item { id: format!("{id}/{k}"), name: n.into(), zone, fields: f });
+                out.push(Item { id: format!("{id}/{k}"), name: n.into(), kind, zone, fields: f });
             }
         }
     }
@@ -114,7 +122,7 @@ pub fn leave(app: &App) -> bool {
 /// Quelqu'un vient d'être montré seul : son nom, s'il ne l'a pas encore eu.
 pub fn shown(app: &Arc<App>, person: &str) {
     let c = app.config();
-    let Some(s) = c.current().filter(|s| s.dress.on && s.dress.names) else { return };
+    let Some(s) = c.current().filter(|s| s.dress.on && s.dress.names && !s.dress.hand) else { return };
     let Some(p) = s.people.iter().find(|p| p.id == person && !p.name.is_empty()).cloned() else { return };
     let mut n = app.names.lock().unwrap();
     let (Some(item), hand) = (n.item.clone(), n.hand.clone()) else { return };
@@ -169,6 +177,75 @@ pub fn shown(app: &Arc<App>, person: &str) {
         let mut n = app.names.lock().unwrap();
         if n.turn == turn {
             (n.up, n.leave) = (false, false);
+        }
+    });
+}
+
+fn find(app: &App, hand: &Hand, id: &str) -> Result<Item, String> {
+    let l = items(&app.core, hand).map_err(|e| format!("Graphics : {}", e.1))?;
+    l.into_iter().find(|i| i.id == id).ok_or_else(|| "this is no longer in Graphics".into())
+}
+
+/// Un élément à l'image, avec ce qu'il dit : un texte, ou le nom et la fonction d'une personne.
+pub fn take(app: &App, hand: &Hand, id: &str, text: &str, who: Option<&crate::model::Person>) -> Result<(), String> {
+    let i = find(app, hand, id)?;
+    let (a, b) = who.map_or((text, ""), |p| (p.name.as_str(), p.role.as_str()));
+    let mut data = serde_json::Map::new();
+    if i.kind != "plain" {
+        data.insert(i.fields.0.clone(), json!(a));
+        if let Some(r) = &i.fields.1 {
+            data.insert(r.clone(), json!(b));
+        }
+    }
+    press(&app.core, hand, &i, "take", json!({ "data": data })).map_err(|e| format!("Graphics : {}", e.1))?;
+    app.elements.lock().unwrap().insert(id.into(), a.into());
+    Ok(())
+}
+
+pub fn remove(app: &App, hand: &Hand, id: &str) -> Result<(), String> {
+    app.elements.lock().unwrap().remove(id);
+    let i = find(app, hand, id)?;
+    press(&app.core, hand, &i, "out", json!({})).map(|_| ()).map_err(|e| format!("Graphics : {}", e.1))
+}
+
+/// Le tournage commence : ce qui reste à l'image tout du long (un logo).
+pub fn opening(app: &App) {
+    let (c, hand) = (app.config(), app.hand.lock().unwrap().clone());
+    let Some(s) = c.current() else { return };
+    let Ok(l) = items(&app.core, &hand) else { return };
+    for i in l.iter().filter(|i| i.kind == "plain" && s.dress.items.contains(&i.id)) {
+        if let Err(e) = take(app, &hand, &i.id, "", None) {
+            app.tell(&format!("{} : {e}", i.name));
+        }
+    }
+}
+
+/// Le tournage finit : tout s'en va.
+pub fn clear(app: &App) {
+    let hand = app.hand.lock().unwrap().clone();
+    let l: Vec<String> = app.elements.lock().unwrap().keys().cloned().collect();
+    for id in l {
+        let _ = remove(app, &hand, &id);
+    }
+}
+
+/// Un titre, le temps d'être lu.
+pub fn title(app: &Arc<App>, text: &str) {
+    let c = app.config();
+    let Some(id) = c.current().map(|s| s.dress.title.clone()).filter(|i| !i.is_empty()) else { return };
+    let (app, text, hand) = (app.clone(), text.to_string(), app.hand.lock().unwrap().clone());
+    std::thread::spawn(move || {
+        if let Err(e) = take(&app, &hand, &id, &text, None) {
+            return app.tell(&format!("Titre : {e}"));
+        }
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(8) && app.rolling() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // Un autre a pu prendre sa place.
+        let mine = app.elements.lock().unwrap().get(&id) == Some(&text);
+        if mine {
+            let _ = remove(&app, &hand, &id);
         }
     });
 }

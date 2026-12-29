@@ -57,6 +57,7 @@ impl App {
         let Some(p) = m.inputs.iter().find(|p| self.slot(p) == n) else { return Taken::Other };
         match p.what.as_str() {
             "studio" | "mics" => Taken::Other,
+            w if w.starts_with("deck:") => Taken::Other,
             w if source(w).is_some() => Taken::Doc(source(w).unwrap_or_default().into()),
             w => {
                 let c = self.config();
@@ -70,7 +71,13 @@ impl App {
     fn wanted(&self, cam: &str) -> Option<u32> {
         let m = &self.studio().mixer;
         let plug = |w: &str| m.plug(w).map(|p| self.slot(p));
-        if self.insert.film() || self.out.holds() {
+        if self.out.holds() {
+            return plug("studio");
+        }
+        if let Some(p) = self.insert.plug() {
+            return plug(&p);
+        }
+        if self.insert.film() {
             return plug("studio");
         }
         match self.insert.doc() {
@@ -126,7 +133,7 @@ impl App {
         drop(l);
         self.active.store(now_ms(), Ordering::Relaxed);
         // Quitter un jingle l'arrête, et rend les micros.
-        if !matches!(t, Taken::Other) && self.insert.film() {
+        if !matches!(t, Taken::Other) && self.insert.busy() {
             self.insert.stop();
         }
         match &t {

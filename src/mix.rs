@@ -366,10 +366,14 @@ pub fn run(app: &Arc<App>) {
             insert::beside(&page, &clean, &v, &mut two, &mut other);
             std::mem::swap(&mut clean, &mut other);
         }
-        let film = app.insert.picture(&mut other) && other.len() == frame(&v);
+        let playing = app.insert.picture(&mut page) && page.len() == frame(&v);
+        let film = playing && !app.insert.aside();
         if film {
-            clean.clone_from(&other);
+            clean.clone_from(&page);
             last_ok = now_ms();
+        } else if playing && clean.len() == frame(&v) {
+            insert::beside(&page, &clean, &v, &mut two, &mut other);
+            std::mem::swap(&mut clean, &mut other);
         }
         // L'image d'attente : le plateau est caché, l'habillage aussi.
         let hold = app.out.holding().filter(|h| h.len() == frame(&v));

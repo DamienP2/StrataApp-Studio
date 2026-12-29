@@ -606,7 +606,7 @@ impl Tape {
         self.end = end;
     }
 
-    fn cut(&self, from: i64, to: i64) -> Option<Vec<f32>> {
+    pub fn cut(&self, from: i64, to: i64) -> Option<Vec<f32>> {
         let n = self.pcm.len();
         let at = |t: i64| n.saturating_sub(((self.end - t).max(0) * 16) as usize);
         let (a, b) = (at(from), at(to));

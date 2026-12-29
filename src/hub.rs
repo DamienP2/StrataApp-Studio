@@ -374,6 +374,11 @@ impl App {
 
 /// Un nom dans une adresse : « Studio Zoé » donne `studio-zoe`.
 pub fn slug(name: &str) -> String {
+    slug_long(name).chars().take(40).collect()
+}
+
+/// Sans accent, ni majuscule, ni signe : les mots séparés par un tiret.
+pub fn slug_long(name: &str) -> String {
     let plain = |c: char| match c {
         'à' | 'â' | 'ä' | 'á' | 'ã' => "a".into(),
         'é' | 'è' | 'ê' | 'ë' => "e".into(),
@@ -388,7 +393,7 @@ pub fn slug(name: &str) -> String {
         _ => "-".into(),
     };
     let s: String = name.to_lowercase().chars().map(plain).collect::<Vec<String>>().concat();
-    s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-").chars().take(40).collect()
+    s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-")
 }
 
 pub fn channel(studio: &str, c: &str) -> String {

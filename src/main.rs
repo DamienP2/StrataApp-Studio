@@ -4,6 +4,7 @@
 mod api;
 mod calls;
 mod core;
+mod cue;
 mod day;
 mod deck;
 mod dests;
@@ -24,6 +25,7 @@ mod media;
 mod mix;
 mod model;
 mod paint;
+mod player;
 mod power;
 mod project;
 mod ptz;
@@ -47,7 +49,7 @@ use axum::{
 };
 use model::Config;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
@@ -112,6 +114,12 @@ pub struct App {
     pub asks: Mutex<Vec<engine::Ask>>,
     pub out: mix::Out,
     pub names: Mutex<dress::Names>,
+    /// Les éléments de Graphics mis à l'image par une main ou par la réalisation, et ce qu'ils disent.
+    pub elements: Mutex<BTreeMap<String, String>>,
+    /// Au nom de qui Studio agit dans Graphics et Air : la dernière personne qui a appuyé.
+    pub hand: Mutex<core::Hand>,
+    /// Les médias posés sur les HyperDeck.
+    pub loads: player::Loads,
     pub dests: dests::Dests,
     pub takes: takes::Takes,
     pub roll: Mutex<Option<takes::Roll>>,
@@ -173,6 +181,9 @@ impl App {
             asks: Default::default(),
             out: Default::default(),
             names: Default::default(),
+            elements: Default::default(),
+            hand: Default::default(),
+            loads: Default::default(),
             dests: Default::default(),
             takes: takes::Takes::open(takes),
             roll: Default::default(),
@@ -228,6 +239,8 @@ impl App {
         thread("std-node", gear::lights::watch);
         thread("std-allumage", power::watch);
         thread("std-medias", insert::follow);
+        thread("std-lecteurs", player::follow);
+        thread("std-ecoute", cue::run);
         thread("std-ecrans", walls::run);
     }
 

@@ -20,6 +20,7 @@ use crate::{
     model::{Jingle, Show},
     now_ms,
     paint::{corner, Canvas, Color},
+    player::{self, Ext},
     scale::{fit, Fit, Pic, Plan, Rect, Scan, ALL},
     App,
 };
@@ -178,6 +179,10 @@ pub struct Insert {
     play: Mutex<Option<Play>>,
     /// Le média demandé, le temps qu'il s'ouvre.
     opening: Mutex<Option<String>>,
+    /// Un média lu par un autre lecteur ([`crate::player`]).
+    ext: Mutex<Option<Ext>>,
+    /// Ce qui vient d'y finir ou d'y être arrêté, à rendre.
+    left: Mutex<Option<Ext>>,
     /// Les micros sont coupés sur le mélangeur.
     muted: Mutex<bool>,
     /// Les médias de l'émission, ouverts d'avance, et le format de leurs images.
@@ -203,12 +208,44 @@ impl Insert {
         self.play.lock().unwrap().as_ref().is_some_and(|p| p.j.video)
     }
 
+    /// Il se montre à côté de la personne.
+    pub fn aside(&self) -> bool {
+        self.play.lock().unwrap().as_ref().is_some_and(|p| p.j.place == "side")
+    }
+
+    /// L'entrée du mélangeur où passe un média lu ailleurs.
+    pub fn plug(&self) -> Option<String> {
+        self.ext.lock().unwrap().as_ref()?.plug()
+    }
+
+    /// Quelque chose passe, d'où que ce soit.
+    pub fn busy(&self) -> bool {
+        self.film() || self.ext.lock().unwrap().is_some()
+    }
+
+    /// Un média part (ou s'arrête) sur un autre lecteur.
+    pub fn outside(&self, e: Option<Ext>) {
+        if let Some(old) = std::mem::replace(&mut *self.ext.lock().unwrap(), e) {
+            *self.left.lock().unwrap() = Some(old);
+        }
+    }
+
+    /// Celui qu'il faut arrêter chez son lecteur.
+    pub fn leaves(&self) -> Option<Ext> {
+        if self.ext.lock().unwrap().as_ref().is_some_and(Ext::over) {
+            self.outside(None);
+        }
+        self.left.lock().unwrap().take()
+    }
+
     /// Les micros se taisent.
     pub fn mute(&self) -> bool {
         self.play.lock().unwrap().as_ref().is_some_and(|p| p.j.mutes())
+            || self.ext.lock().unwrap().as_ref().is_some_and(|e| e.j.mutes())
     }
 
     pub fn stop(&self) {
+        self.outside(None);
         *self.opening.lock().unwrap() = None;
         *self.play.lock().unwrap() = None;
     }
@@ -240,7 +277,7 @@ impl Insert {
         json!({
             "doc": how.said(),
             "source": id,
-            "jingle": p.as_ref().map(Play::view),
+            "jingle": p.as_ref().map(Play::view).or_else(|| self.ext.lock().unwrap().as_ref().map(Ext::view)),
             "opening": *self.opening.lock().unwrap(),
         })
     }
@@ -291,7 +328,7 @@ fn pcm(file: &Path) -> Vec<f32> {
 
 /// Ce que devient son image : entière au milieu (un fond remplit) ; sur un écran debout, couchée comme lui (il est
 /// pivoté d'un quart de tour vers la droite).
-fn shape(j: &Jingle, v: &Video, how: How) -> String {
+pub fn shape(j: &Jingle, v: &Video, how: How) -> String {
     let (w, h) = if how.tall { (v.height, v.width) } else { (v.width, v.height) };
     let mut vf = if j.kind == "back" {
         format!("scale={w}:{h}:force_original_aspect_ratio=increase:flags=bicubic,crop={w}:{h}")
@@ -362,7 +399,7 @@ pub fn follow(app: &Arc<App>) {
         std::thread::sleep(Duration::from_millis(300));
         let v = (*app.out.video.lock().unwrap()).filter(|_| app.lit());
         let c = app.config();
-        let short = |j: &&Jingle| j.ms <= SHORT && j.kind != "back";
+        let short = |j: &&Jingle| j.ms <= SHORT && j.kind != "back" && j.player.is_empty() && !j.file.is_empty();
         let want: Vec<&Jingle> = c
             .current()
             .filter(|_| v.is_some())
@@ -390,9 +427,15 @@ pub fn play(app: &Arc<App>, id: &str, repeat: bool) -> Result<(), String> {
     if id.is_empty() {
         return Ok(());
     }
-    let how = How { repeat, tall: false };
     let c = app.config();
     let j = c.current().and_then(|s| s.jingles.iter().find(|j| j.id == id)).cloned().ok_or("this is no longer here")?;
+    let how = How { repeat: repeat || j.repeat, tall: false };
+    if let Some(screen) = j.place.strip_prefix("wall:") {
+        return crate::walls::send(app, screen, id, how.repeat);
+    }
+    if !j.player.is_empty() {
+        return player::play(app, &j, how.repeat);
+    }
     let v = app.out.video.lock().unwrap().ok_or("no camera has a picture")?;
     let file = folder(&app.data_dir).join(&j.file);
     if !file.is_file() {
@@ -494,7 +537,7 @@ pub fn read(j: &mut Jingle, file: &Path) -> Result<(), String> {
 /// Sa vignette : à côté de son fichier, faite une fois.
 pub fn thumb(data: &Path, j: &Jingle) -> Option<PathBuf> {
     let to = folder(data).join(format!("{}.jpg", j.id));
-    if j.video && !to.is_file() {
+    if j.video && !j.file.is_empty() && !to.is_file() {
         let at = format!("{:.2}", (j.ms as f64 / 3000.0).min(3.0));
         let new = to.with_extension("new");
         let vf = "scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:-1:-1,setsar=1";
@@ -523,7 +566,7 @@ pub fn thumb(data: &Path, j: &Jingle) -> Option<PathBuf> {
 /// Les fichiers dont plus aucune émission ne se sert.
 pub fn sweep(data: &Path, shows: &[Show]) {
     let used = |n: &str| {
-        let own = |j: &Jingle| j.file == n || n.strip_suffix(".jpg") == Some(&j.id);
+        let own = |j: &Jingle| (!j.file.is_empty() && j.file == n) || n.strip_suffix(".jpg") == Some(&j.id);
         shows.iter().flat_map(|s| &s.jingles).any(own)
     };
     for f in std::fs::read_dir(folder(data)).into_iter().flatten().flatten() {

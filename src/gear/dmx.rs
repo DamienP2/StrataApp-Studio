@@ -127,13 +127,7 @@ fn channels(f: &Fixture, l: &Look) -> Vec<f32> {
 type Held = BTreeMap<String, Look>;
 
 /// Les univers d'une ambiance ; sans elle, tout est éteint.
-fn frames(
-    l: &Lights,
-    scene: &str,
-    held: &Held,
-    levels: &BTreeMap<String, u8>,
-    blink: Option<(&str, bool)>,
-) -> Frames {
+fn frames(l: &Lights, scene: &str, held: &Held, levels: &BTreeMap<String, u8>, blink: Option<(&str, bool)>) -> Frames {
     let looks = l.scenes.iter().find(|s| s.id == scene).map_or(&[][..], |s| &s.looks);
     let mut out = Frames::new();
     for f in &l.fixtures {

@@ -264,7 +264,8 @@ fn wants(app: &App, s: &Show, guided: bool) -> Vec<Want> {
     let here = |flow: &str| s.to(&app.studio(), flow).iter().any(|x| x == "strata");
     // Le journaliste relit l'émission et reçoit ses extraits verticaux : ces deux-là sont toujours enregistrés.
     let upright = guided && rec::upright(&app.profiles.read().unwrap(), &c.video).is_some();
-    let on = |k: &str| s.record.iter().any(|r| r == k) || (guided && k == "pgm") || ((upright || s.tall) && k == "vertical");
+    let on =
+        |k: &str| s.record.iter().any(|r| r == k) || (guided && k == "pgm") || ((upright || s.tall) && k == "vertical");
     let mut l = vec![];
     let ours = |id: &str| Snd(vec![format!("{}/audio", app.flow(id))], None, 0);
     let st = app.studio();
@@ -465,6 +466,9 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Resul
         app.takes.list.lock().unwrap().insert(0, t);
         app.takes.edit(&id, |_| {});
     }
+    if !hand.user.is_empty() {
+        *app.hand.lock().unwrap() = hand.clone();
+    }
     let mut n = dress::Names { hand: hand.clone(), ..dress::Names::default() };
     let named = s.dress.on && s.dress.names && !s.dress.item.is_empty();
     if named && hand.user.is_empty() {
@@ -480,6 +484,10 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Resul
         }
     }
     *app.names.lock().unwrap() = n;
+    if s.dress.on && !s.dress.hand && !hand.user.is_empty() && !s.dress.items.is_empty() {
+        let a = app.clone();
+        std::thread::spawn(move || dress::opening(&a));
+    }
     tracing::info!("{by} started « {} » ({} files)", s.name, jobs.len());
     let title = clip_name(app, &s.name, at);
     let cuts = vec![(0, app.air.lock().unwrap().cam.clone())];
@@ -666,7 +674,7 @@ pub fn shot(app: &App, cam: &str, now: i64) {
     let mut r = app.roll.lock().unwrap();
     let Some(r) = r.as_mut() else { return };
     let what = match app.insert.doc() {
-        _ if app.insert.film() || app.out.holds() => String::new(),
+        _ if app.insert.busy() || app.out.holds() => String::new(),
         (Doc::Off, _) => cam.into(),
         (Doc::Full, id) => id,
         (Doc::Side, _) => String::new(),

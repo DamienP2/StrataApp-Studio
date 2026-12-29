@@ -25,7 +25,7 @@ use crate::{
     hub::{self, Hub, Room},
     insert, live, mix,
     model::{clean, Config, Jingle, Person, Show, Wish, RECORDS},
-    new_id, now_ms, power, rec, screen, takes,
+    new_id, now_ms, player, power, rec, screen, takes,
     user::{self, User},
     walls, ApiResult, App,
 };
@@ -42,7 +42,9 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/shows/{id}/open", post(open))
         .route("/api/shows/{id}/keep", post(keep))
         .route("/api/setup", patch(setup))
-        .route("/api/dress", get(items))
+        .route("/api/dress", get(items).post(element))
+        .route("/api/air", get(air))
+        .route("/api/shows/{id}/air", post(air_clip))
         .route("/api/takes", get(list))
         .route("/api/guide/now", post(improvise))
         .route("/api/guide/test", post(try_out))
@@ -152,6 +154,10 @@ fn view(app: &App) -> Value {
         "mixer": desk,
         "lead": app.lead_view(),
         "insert": app.insert.view(),
+        "elements": *app.elements.lock().unwrap(),
+        "loads": show.map(|s| s.jingles.iter().filter_map(|j| Some((j.id.clone(), json!(app.loads.of(j)?)))).collect::<Map<_, _>>()),
+        "ears": app.speech.ready(),
+        "players": st.recorders.iter().filter(|r| st.mixer.plug(&format!("deck:{}", r.id)).is_some()).map(|r| json!({ "id": r.id, "name": r.name })).collect::<Vec<_>>(),
         "walls": walls::view(app),
         "set": screen::set(app),
         "looks": st.lights.scenes.iter().map(|s| (s.id.clone(), json!(s.looks))).collect::<Map<_, _>>(),
@@ -516,6 +522,7 @@ struct Launch {
 
 async fn jingle(Room(s): Room, me: User, Json(b): Json<Launch>) -> ApiResult<StatusCode> {
     me.need_air(&s, user::JINGLE)?;
+    *s.hand.lock().unwrap() = hand(&me);
     blocking(move || insert::play(&s, &b.id, b.repeat)).await?.map_err(clash)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -564,7 +571,89 @@ async fn setup(Room(s): Room, me: User, Json(b): Json<Setup>) -> ApiResult<Statu
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Les éléments de Graphics qui peuvent porter un nom.
+#[derive(Deserialize)]
+struct Element {
+    id: String,
+    on: bool,
+    #[serde(default)]
+    text: String,
+    /// La personne dont c'est le nom.
+    #[serde(default)]
+    who: String,
+}
+
+/// Un élément de l'habillage à l'image, ou retiré.
+async fn element(Room(s): Room, me: User, Json(b): Json<Element>) -> ApiResult<StatusCode> {
+    me.need_air(&s, user::DRESS)?;
+    let h = hand(&me);
+    *s.hand.lock().unwrap() = h.clone();
+    blocking(move || {
+        if !b.on {
+            return dress::remove(&s, &h, &b.id);
+        }
+        let c = s.config();
+        let p = c.current().and_then(|x| x.people.iter().find(|p| p.id == b.who));
+        dress::take(&s, &h, &b.id, &clean(&b.text, 120), p)
+    })
+    .await?
+    .map_err(clash)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Les voies d'Air et leurs clips.
+async fn air(Room(s): Room, me: User) -> ApiResult<Json<Value>> {
+    me.need(user::JINGLES)?;
+    let l = blocking(move || player::air(&s, &hand(&me))).await?;
+    Ok(Json(match l {
+        Ok(l) => json!({ "channels": l }),
+        Err(e) => json!({ "channels": [], "error": e.1 }),
+    }))
+}
+
+#[derive(Deserialize)]
+struct Clip {
+    channel: String,
+    clip: String,
+}
+
+/// Un clip de la playlist d'Air devient un média de l'émission ; Air le lira.
+async fn air_clip(Room(s): Room, me: User, Path(id): Path<String>, Json(b): Json<Clip>) -> ApiResult<Json<Value>> {
+    me.need(user::JINGLES)?;
+    let h = hand(&me);
+    let l = blocking({
+        let s = s.clone();
+        move || player::air(&s, &h)
+    })
+    .await?
+    .map_err(|e| clash(format!("Air : {}", e.1)))?;
+    let ch = l.iter().find(|c| c["id"] == b.channel).ok_or_else(gone)?;
+    if ch["input"].is_null() {
+        return Err(bad("this channel of Air is not connected to the studio"));
+    }
+    let i = ch["clips"].as_array().and_then(|l| l.iter().find(|i| i["id"] == b.clip)).ok_or_else(gone)?;
+    let j = Jingle {
+        id: new_id(),
+        name: clean(i["name"].as_str().unwrap_or("Clip"), 60),
+        kind: "in".into(),
+        video: true,
+        ms: i["ms"].as_i64().unwrap_or(0),
+        player: format!("air:{}", b.channel),
+        clip: b.clip,
+        ..Jingle::default()
+    };
+    let new = j.id.clone();
+    s.change(|c| {
+        let x = c.shows.iter_mut().find(|x| x.id == id).ok_or("this is no longer here")?;
+        if x.jingles.len() >= crate::media::MANY {
+            return Err("this is too many".into());
+        }
+        x.jingles.push(j);
+        Ok(())
+    })?;
+    Ok(Json(json!({ "id": new })))
+}
+
+/// Les éléments de Graphics.
 async fn items(Room(s): Room, me: User) -> ApiResult<Json<Value>> {
     me.need(user::DRESS)?;
     let l = blocking(move || dress::items(&s.core, &hand(&me))).await?;
