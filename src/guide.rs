@@ -279,8 +279,10 @@ pub fn improvise(app: &App) -> ApiResult<()> {
 
 /// Le parcours commence ou corrige une émission. `plan` : une de Newsroom, avec les personnes prévues.
 pub fn begin(app: &App, plan: &str, mut w: Wish) -> ApiResult<String> {
+    let mut script = String::new();
     if let Some(p) = app.day.read().unwrap().plans.iter().find(|p| !plan.is_empty() && p.id == plan) {
         w.planned = true;
+        script = p.script.chars().take(crate::model::SCRIPT).collect();
         w.guests = p.slot.people.iter().map(|g| (g.name.clone(), g.role.clone(), g.host)).collect();
     }
     let known = app.config();
@@ -292,8 +294,12 @@ pub fn begin(app: &App, plan: &str, mut w: Wish) -> ApiResult<String> {
     let mut id = String::new();
     app.change(|c| {
         id = c.begin(&st, w, sound);
+        if let Some(s) = c.current_mut().filter(|_| !script.is_empty()) {
+            s.script = script;
+        }
         Ok(())
     })?;
+    *app.prompt.lock().unwrap() = Default::default();
     *app.guide.lock().unwrap() = Guide::default();
     Ok(id)
 }

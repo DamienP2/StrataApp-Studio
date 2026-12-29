@@ -28,6 +28,7 @@ mod paint;
 mod player;
 mod power;
 mod project;
+mod prompt;
 mod ptz;
 mod rec;
 mod retour;
@@ -116,10 +117,13 @@ pub struct App {
     pub names: Mutex<dress::Names>,
     /// Les éléments de Graphics mis à l'image par une main ou par la réalisation, et ce qu'ils disent.
     pub elements: Mutex<BTreeMap<String, String>>,
+    pub prompt: Mutex<prompt::Prompt>,
     /// Au nom de qui Studio agit dans Graphics et Air : la dernière personne qui a appuyé.
     pub hand: Mutex<core::Hand>,
     /// Les médias posés sur les HyperDeck.
     pub loads: player::Loads,
+    /// Une page de régie a demandé l'état.
+    pub ruled: std::sync::atomic::AtomicI64,
     pub dests: dests::Dests,
     pub takes: takes::Takes,
     pub roll: Mutex<Option<takes::Roll>>,
@@ -182,8 +186,10 @@ impl App {
             out: Default::default(),
             names: Default::default(),
             elements: Default::default(),
+            prompt: Default::default(),
             hand: Default::default(),
             loads: Default::default(),
+            ruled: Default::default(),
             dests: Default::default(),
             takes: takes::Takes::open(takes),
             roll: Default::default(),

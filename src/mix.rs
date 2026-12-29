@@ -232,6 +232,24 @@ struct Writers {
     pgm: VideoWriter,
     clean: VideoWriter,
     sound: [Option<AudioWriter>; 2],
+    /// Les retours ([`crate::dests::returns`]).
+    back: Vec<(String, Option<u8>, AudioWriter)>,
+}
+
+/// Ouvre les retours qui manquent, ferme ceux qui n'ont plus lieu d'être.
+fn backs(app: &App, mxl: &Mxl, l: &mut Vec<(String, Option<u8>, AudioWriter)>) {
+    let want = crate::dests::returns(app);
+    l.retain(|x| want.iter().any(|w| w.0 == x.0));
+    for (id, name, ch) in want {
+        if l.iter().any(|x| x.0 == id) {
+            continue;
+        }
+        let flow = strata_mxl::flow_id(&format!("{}/audio", app.flow(&id)));
+        match mxl.audio_writer(flow, &format!("{} · {name}", app.studio().name), 2) {
+            Ok(w) => l.push((id, ch, w)),
+            Err(e) => tracing::debug!("the return {id}: {e}"),
+        }
+    }
 }
 
 fn open(app: &App, mxl: &Mxl, v: Video) -> Result<Writers, String> {
@@ -243,7 +261,13 @@ fn open(app: &App, mxl: &Mxl, v: Video) -> Result<Writers, String> {
             .inspect_err(|e| tracing::warn!("WARN the sound of the programme: {e}"))
             .ok()
     };
-    Ok(Writers { pgm: w("pgm", "PGM")?, clean: w("clean", "CLEAN")?, sound: [a("pgm", "PGM"), a("clean", "CLEAN")], v })
+    Ok(Writers {
+        pgm: w("pgm", "PGM")?,
+        clean: w("clean", "CLEAN")?,
+        sound: [a("pgm", "PGM"), a("clean", "CLEAN")],
+        back: vec![],
+        v,
+    })
 }
 
 /// La caméra que montre l'image verticale : celle de qui parle, plutôt que le large.
@@ -299,7 +323,7 @@ pub fn run(app: &Arc<App>) {
     let (mut raw, mut clean, mut other) = (Vec::new(), Vec::<u8>::new(), Vec::new());
     let (mut fill, mut keyb, mut pgm) = (Vec::new(), Vec::new(), Vec::<u8>::new());
     let (mut page, mut two, mut gain) = (Vec::<u8>::new(), Vec::<u8>::new(), 1.0f32);
-    let (mut last_ok, mut said_e, mut idle) = (0i64, String::new(), 0i64);
+    let (mut last_ok, mut said_e, mut idle, mut looked) = (0i64, String::new(), 0i64, 0i64);
     while !app.gone() {
         let c = app.config();
         let (Some(mxl), Some(s)) = (app.mxl(), c.current()) else {
@@ -335,6 +359,10 @@ pub fn run(app: &Arc<App>) {
             continue;
         };
         let v = o.v;
+        if now_ms() - looked > 1000 {
+            looked = now_ms();
+            backs(app, &mxl, &mut o.back);
+        }
         let at = pacer.wait(&o.pgm);
         let t = o.pgm.time_of(at).saturating_sub(LATE_NS);
         // Chaque caméra garde son lecteur ouvert : une coupe ne perd pas une image.
@@ -401,13 +429,14 @@ pub fn run(app: &Arc<App>) {
         let (num, den) = o.pgm.grain_rate();
         let sample = |i: u64| (i as u128 * 48_000 * den as u128 / num.max(1) as u128) as u64;
         let (from, to) = (sample(at), sample(at + 1 + v.interlaced as u64));
-        let mut pcm = sound(app, &mxl, &c, s, &mut ears, &mut mix, from, (to - from) as usize);
+        let (mut pcm, voices) = sound(app, &mxl, &c, s, &mut ears, &mut mix, from, (to - from) as usize);
         // Les micros se coupent et reviennent en 40 ms, sans claquement.
         let goal = if insert::mutes(app) { 0.0f32 } else { 1.0 };
         for f in pcm.as_chunks_mut::<2>().0 {
             gain += (goal - gain).clamp(-1.0 / 1920.0, 1.0 / 1920.0);
             f.iter_mut().for_each(|v| *v *= gain);
         }
+        let direct = pcm.clone();
         if shown && s.sound.is_empty() {
             // Une source s'entend quand elle se voit.
             let l = listen(app, &mxl, &mut ears, &source, from, (to - from) as usize);
@@ -420,6 +449,16 @@ pub fn run(app: &Arc<App>) {
         }
         app.insert.sound(&mut pcm);
         app.walls.sound(&mut pcm);
+        // Les retours : ce qui n'est pas un micro, et les voix de ceux qu'on n'est pas.
+        for (_, ch, w) in &mut o.back {
+            let mut b: Vec<f32> = pcm.iter().zip(&direct).map(|(a, d)| a - d).collect();
+            let hears = |from: Option<u8>| ch.map_or(from.is_some(), |n| from != Some(n));
+            for (_, x) in voices.iter().filter(|v| hears(v.0)) {
+                b.iter_mut().zip(x).for_each(|(o, v)| *o += v * gain);
+            }
+            b.iter_mut().for_each(|v| *v = v.clamp(-0.89, 0.89));
+            let _ = w.write_at(from, &b);
+        }
         if hold.is_some() {
             pcm.fill(0.0);
         }
@@ -503,7 +542,7 @@ fn listen(app: &App, mxl: &Mxl, ears: &mut Ears, id: &str, from: u64, len: usize
     e.1.read(mxl, from.saturating_sub(LATE_NS * 48 / 1_000_000), len)
 }
 
-/// Le son d'une image : les micros mélangés, ou celui de la console.
+/// Le son d'une image : les micros mélangés, ou celui de la console ; et la voix de chacun, avec son canal de Call.
 #[allow(clippy::too_many_arguments)]
 fn sound(
     app: &App,
@@ -514,7 +553,7 @@ fn sound(
     mix: &mut Mix,
     from: u64,
     len: usize,
-) -> Vec<f32> {
+) -> (Vec<f32>, Vec<(Option<u8>, Vec<f32>)>) {
     ears.retain(|id, _| c.input(id).is_some());
     let mut heard: HashMap<String, Vec<Vec<f32>>> = HashMap::new();
     let mut read = |id: &str| -> Vec<Vec<f32>> {
@@ -526,22 +565,26 @@ fn sound(
         x
     };
     let mut out = vec![0.0f32; len * 2];
+    let on = app.air.lock().unwrap().voices.clone();
+    let mut voices = vec![];
+    for p in s.people.iter().filter(|p| !p.mic.is_empty()) {
+        if let Some(pcm) = mono(&read(&p.mic), p.channel) {
+            let mut one = vec![0.0f32; len * 2];
+            mix.add(&p.id, &pcm, on.contains(&p.id), &mut one);
+            out.iter_mut().zip(&one).for_each(|(o, v)| *o += v);
+            voices.push((c.input(&p.mic).and_then(crate::calls::canal), one));
+        }
+    }
     if !s.sound.is_empty() {
         let l = read(&s.sound);
         let side = |i: usize| l.get(i).or(l.first());
         for (i, o) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             *o = [side(0).map_or(0.0, |x| x[i]), side(1).map_or(0.0, |x| x[i])];
         }
-        return out;
-    }
-    let on = app.air.lock().unwrap().voices.clone();
-    for p in s.people.iter().filter(|p| !p.mic.is_empty()) {
-        if let Some(pcm) = mono(&read(&p.mic), p.channel) {
-            mix.add(&p.id, &pcm, on.contains(&p.id), &mut out);
-        }
+        return (out, voices);
     }
     mix.limit(&mut out);
-    out
+    (out, voices)
 }
 
 #[cfg(test)]

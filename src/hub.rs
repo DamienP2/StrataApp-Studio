@@ -228,7 +228,9 @@ impl Hub {
         let l = self.apps().into_iter().map(|a| {
             let (mut v, slug) = (a.plugged(), self.slug(&a));
             v["page"] = json!({ "online": a.config_open(), "url": format!("/studio/{slug}") });
-            v["screen"]["url"] = json!(a.door(&slug));
+            // Ouvertes sans connexion aux postes déclarés ; l'écran garde aussi son adresse à code (une télévision).
+            v["desk"] = json!({ "online": crate::now_ms() - a.ruled.load(Ordering::Relaxed) < 25_000, "url": format!("/regie/{slug}") });
+            v["screen"]["url"] = json!(format!("/retour/{slug}"));
             (a.id.clone(), v)
         });
         json!({ "studios": l.collect::<serde_json::Map<_, _>>() })
@@ -442,6 +444,11 @@ impl FromRequestParts<Arc<Hub>> for Room {
             hub.of_station(station).or_else(|| hub.apps().first().cloned())
         };
         let app = app.ok_or((StatusCode::NOT_FOUND, "there is no studio".to_string()))?;
+        // Un poste où personne n'est connecté n'ouvre que le studio dont il a l'antenne.
+        let alone = crate::user::User::from_headers(&p.headers).filter(|u| u.id.starts_with("station:"));
+        if alone.is_some_and(|u| !u.airs(&app)) {
+            return Err((StatusCode::FORBIDDEN, "this station does not belong to this studio".into()));
+        }
         // Un geste : le studio sert.
         if p.method != axum::http::Method::GET {
             app.touch();

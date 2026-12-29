@@ -11,7 +11,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-use crate::{blocking, day, dests, guide, hub::Hub, live, model::Show, now_ms, power, walls, ApiResult, App};
+use crate::{blocking, day, dests, guide, hub::Hub, live, model::Show, now_ms, power, prompt, walls, ApiResult, App};
 
 pub fn routes() -> Router<Arc<Hub>> {
     Router::new()
@@ -122,6 +122,8 @@ pub fn view(app: &App) -> Value {
         "test": test,
         "count": g["count"], "redo": g["redo"], "hold": g["hold"], "ended": g["ended"],
         "next": s.and_then(|s| next(app, s)),
+        "prompt": prompt::view(app),
+        "script": s.map(|s| &s.script),
         "zone": app.zone.read().unwrap().iana_name(),
         "set": set(app),
         "look": look(app),

@@ -105,7 +105,11 @@ impl User {
     }
 
     fn on(&self, channel: &str) -> bool {
-        self.admin || self.air.as_ref().is_none_or(|l| l.iter().any(|x| x == "*" || x == channel))
+        self.admin
+            || self
+                .air
+                .as_ref()
+                .map_or(!self.id.starts_with("station:"), |l| l.iter().any(|x| x == "*" || x == channel))
     }
 
     /// Ce droit, d'un poste qui a l'antenne.

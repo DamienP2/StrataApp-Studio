@@ -274,6 +274,9 @@ impl Default for Show {
     }
 }
 
+/// Le texte du prompteur, au plus (signes).
+pub const SCRIPT: usize = 60_000;
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {

@@ -25,7 +25,7 @@ use crate::{
     hub::{self, Hub, Room},
     insert, live, mix,
     model::{clean, Config, Jingle, Person, Show, Wish, RECORDS},
-    new_id, now_ms, player, power, rec, screen, takes,
+    new_id, now_ms, player, power, prompt, rec, screen, takes,
     user::{self, User},
     walls, ApiResult, App,
 };
@@ -42,6 +42,7 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/shows/{id}/open", post(open))
         .route("/api/shows/{id}/keep", post(keep))
         .route("/api/setup", patch(setup))
+        .route("/api/prompt", post(prompter))
         .route("/api/dress", get(items).post(element))
         .route("/api/air", get(air))
         .route("/api/shows/{id}/air", post(air_clip))
@@ -85,9 +86,10 @@ fn hand(me: &User) -> Hand {
     Hand { user: me.id.clone(), station: me.station.clone() }
 }
 
-/// La page qui demande l'état : le Core montre qu'une tablette est là.
-fn seen(s: &App) {
-    s.held.store(now_ms(), Ordering::Relaxed);
+/// La page qui demande l'état : le Core montre qu'une tablette, ou une régie, est là.
+fn seen(s: &App, desk: bool) {
+    let at = if desk { &s.ruled } else { &s.held };
+    at.store(now_ms(), Ordering::Relaxed);
 }
 
 async fn me(State(h): State<Arc<Hub>>, Room(s): Room, headers: HeaderMap, me: User) -> Json<Value> {
@@ -101,6 +103,8 @@ async fn me(State(h): State<Arc<Hub>>, Room(s): Room, headers: HeaderMap, me: Us
         "rights": user::RIGHTS.iter().filter(|r| me.can(r)).collect::<Vec<_>>(),
         "airs": me.airs(&s),
         "version": env!("CARGO_PKG_VERSION"),
+        // L'écran de retour s'ouvre avec ce code, sans rien demander d'autre.
+        "door": s.config().door,
         "cockpit": headers.get("x-strata-cockpit").and_then(|v| v.to_str().ok()),
     }))
 }
@@ -154,6 +158,7 @@ fn view(app: &App) -> Value {
         "mixer": desk,
         "lead": app.lead_view(),
         "insert": app.insert.view(),
+        "prompt": prompt::view(app),
         "elements": *app.elements.lock().unwrap(),
         "loads": show.map(|s| s.jingles.iter().filter_map(|j| Some((j.id.clone(), json!(app.loads.of(j)?)))).collect::<Map<_, _>>()),
         "ears": app.speech.ready(),
@@ -199,6 +204,9 @@ fn mark(v: &Value) -> String {
 
 #[derive(Deserialize)]
 struct Since {
+    /// Une page de régie.
+    #[serde(default)]
+    desk: bool,
     #[serde(default)]
     v: String,
 }
@@ -206,7 +214,7 @@ struct Since {
 /// L'état, dès qu'il n'est plus celui que la page a (au plus 20 s).
 async fn state(Room(s): Room, _me: User, Query(q): Query<Since>) -> ApiResult<Json<Value>> {
     let t = Instant::now();
-    seen(&s);
+    seen(&s, q.desk);
     loop {
         let a = s.clone();
         let state = blocking(move || view(&a)).await?;
@@ -362,7 +370,7 @@ fn fix(s: &mut Show, st: &hub::Studio) -> Result<(), String> {
         || s.to.values().any(|l| l.len() > 32)
         || s.dress.items.len() > 40
         || s.dress.titles.len() > 40
-        || s.script.len() > 60_000
+        || s.script.chars().count() > crate::model::SCRIPT
     {
         return Err("this is too many".into());
     }
@@ -568,6 +576,13 @@ async fn setup(Room(s): Room, me: User, Json(b): Json<Setup>) -> ApiResult<Statu
         c.audio = b.audio.unwrap_or_else(|| c.audio.clone());
         Ok(())
     })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Le prompteur : le montrer, le lancer, l'arrêter, sa vitesse, où il en est.
+async fn prompter(Room(s): Room, me: User, Json(b): Json<prompt::Ask>) -> ApiResult<StatusCode> {
+    me.need(user::RUN)?;
+    prompt::ask(&s, &b);
     Ok(StatusCode::NO_CONTENT)
 }
 

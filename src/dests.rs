@@ -22,9 +22,25 @@ pub fn channels(s: &hub::Studio) -> Vec<(String, String)> {
     l
 }
 
+/// Ses retours, du son seul : l'oreillette du plateau (le programme, les vidéos, les invités, sans les micros du
+/// plateau) et, par invité à distance, tout sauf lui.
+pub fn returns(app: &App) -> Vec<(String, String, Option<u8>)> {
+    let c = app.config();
+    let mut n: Vec<u8> = c.inputs.iter().filter_map(crate::calls::canal).collect();
+    n.sort_unstable();
+    n.dedup();
+    let mut l = vec![("oreillette".to_string(), "Oreillette".to_string(), None)];
+    l.extend(n.into_iter().map(|n| (format!("retour-{n}"), format!("Call {n} N-1"), Some(n))));
+    l
+}
+
 /// Le canal de ce studio que prend cette sortie.
-fn channel(s: &hub::Studio, d: &Value) -> Option<String> {
-    channels(s).into_iter().map(|c| c.0).find(|c| d["channel"] == hub::channel(&s.id, c))
+fn channel(l: &[String], s: &hub::Studio, d: &Value) -> Option<String> {
+    l.iter().find(|c| d["channel"] == hub::channel(&s.id, c)).cloned()
+}
+
+fn all(app: &App) -> Vec<String> {
+    channels(&app.studio()).into_iter().map(|c| c.0).chain(returns(app).into_iter().map(|c| c.0)).collect()
 }
 
 #[derive(Default)]
@@ -52,10 +68,10 @@ pub fn cast(d: &Value) -> bool {
 /// Où part le direct du journaliste : les sorties réseau choisies pour l'émission, sinon toutes celles qui sont reliées
 /// au programme (leur id, leur nom).
 pub fn casts(app: &App, s: &Show) -> Vec<(String, String)> {
-    let l = app.dests.listed.lock().unwrap();
+    let (l, own) = (app.dests.listed.lock().unwrap(), all(app));
     // Le Core l'allume quand Studio la lance et l'éteint quand il la rend : éteinte, elle est prête.
     let st = app.studio();
-    let ours = |d: &&Value| cast(d) && channel(&st, d).is_some();
+    let ours = |d: &&Value| cast(d) && channel(&own, &st, d).is_some();
     let all: Vec<(String, String)> = l
         .iter()
         .filter(ours)
@@ -70,10 +86,10 @@ pub fn casts(app: &App, s: &Show) -> Vec<(String, String)> {
 }
 
 /// Les sorties voulues : leur id dans le Core, le flux à leur donner.
-fn wanted(studio: &hub::Studio, listed: &[Value], send: Option<&[String]>) -> BTreeMap<String, String> {
+fn wanted(own: &[String], studio: &hub::Studio, listed: &[Value], send: Option<&[String]>) -> BTreeMap<String, String> {
     let of = |d: &Value| {
         let id = d["id"].as_str()?;
-        let c = channel(studio, d)?;
+        let c = channel(own, studio, d)?;
         let on = !cast(d) || send.is_some_and(|l| l.iter().any(|x| x == id));
         on.then(|| (id.to_string(), hub::flow(&studio.id, &c)))
     };
@@ -83,9 +99,9 @@ fn wanted(studio: &hub::Studio, listed: &[Value], send: Option<&[String]>) -> BT
 /// Ce que la page montre de chacune.
 pub fn view(app: &App) -> Vec<Value> {
     let l = app.dests.listed.lock().unwrap();
-    let st = app.studio();
+    let (st, own) = (app.studio(), all(app));
     l.iter()
-        .filter_map(|d| Some((channel(&st, d)?, d)))
+        .filter_map(|d| Some((channel(&own, &st, d)?, d)))
         .map(|(c, d)| {
             json!({ "id": d["id"], "name": d["name"], "channel": c, "kind": d["kind"], "cast": cast(d),
                 "enabled": d["enabled"], "on": d["source"].as_str().is_some_and(|s| !s.is_empty()), "status": d["status"] })
@@ -109,8 +125,9 @@ fn review(app: &App) {
         _ => None,
     };
     let st = app.studio();
-    let want = wanted(&st, &listed, send.as_deref());
-    let ours: Vec<String> = channels(&st).iter().map(|c| app.flow(&c.0)).collect();
+    let own = all(app);
+    let want = wanted(&own, &st, &listed, send.as_deref());
+    let ours: Vec<String> = own.iter().map(|c| app.flow(c)).collect();
     for d in &listed {
         let (Some(id), src) = (d["id"].as_str(), d["source"].as_str().unwrap_or("")) else { continue };
         let mut started = app.dests.started.lock().unwrap();
@@ -161,9 +178,13 @@ mod tests {
         ];
         let sdi = ("sdi:1".to_string(), "studio/pgm".to_string());
         let home = hub::Studio::home();
-        assert_eq!(wanted(&home, &l, None), [sdi.clone()].into());
-        assert_eq!(wanted(&home, &l, Some(&[])), [sdi.clone()].into());
-        assert_eq!(wanted(&home, &l, Some(&["yt".into()])), [sdi, ("yt".into(), "studio/clean".into())].into());
+        let own = |s: &hub::Studio| channels(s).into_iter().map(|c| c.0).collect::<Vec<_>>();
+        assert_eq!(wanted(&own(&home), &home, &l, None), [sdi.clone()].into());
+        assert_eq!(wanted(&own(&home), &home, &l, Some(&[])), [sdi.clone()].into());
+        assert_eq!(
+            wanted(&own(&home), &home, &l, Some(&["yt".into()])),
+            [sdi, ("yt".into(), "studio/clean".into())].into()
+        );
         // Un autre studio ne prend que les siennes.
         let mut s = hub::Studio { id: "s-1".into(), ..home };
         s.set.screens.push(crate::rig::Screen { id: "e1".into(), ..Default::default() });
@@ -173,6 +194,6 @@ mod tests {
             json!({ "id": "ndi:2", "channel": "s-1.set-e1", "kind": "ndi" }),
         ];
         let of = |a: &str, b: &str| (a.to_string(), format!("studio/s-1.{b}"));
-        assert_eq!(wanted(&s, &l, None), [of("ndi:1", "screen"), of("ndi:2", "set-e1")].into());
+        assert_eq!(wanted(&own(&s), &s, &l, None), [of("ndi:1", "screen"), of("ndi:2", "set-e1")].into());
     }
 }

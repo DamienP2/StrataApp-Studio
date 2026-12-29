@@ -29,6 +29,7 @@ pub fn run(app: &Arc<App>) {
     let mut w: Option<(Video, VideoWriter, Pacer)> = None;
     let mut eye: Option<(String, Follow)> = None;
     let mut cache = Cache::default();
+    let mut script = Script::default();
     let (mut raw, mut pic, mut u, mut out) = (vec![], vec![], vec![], vec![]);
     let (mut seen, mut looked) = (Value::Null, 0);
     while !app.gone() {
@@ -87,6 +88,13 @@ pub fn run(app: &Arc<App>) {
         let black = seen["power"]["mode"] == "off" && seen["off"] == true && seen["roll"].is_null();
         if black {
             u.as_chunks_mut::<4>().0.fill([128, 16, 128, 16]);
+        } else if seen["prompt"]["show"] == true
+            && seen["script"].as_str().is_some_and(|t| !t.trim().is_empty())
+            && seen["redo"].is_null()
+            && seen["count"].is_null()
+            && cam.is_none()
+        {
+            prompter(&mut cache, &mut u, width, v.height as usize, &mut script, &seen, now);
         } else if let Some(id) = seen["test"]["id"].as_str().map(str::to_string).filter(|_| cam.is_some()) {
             let p = mix::pic(&pic, &v, v.interlaced.then_some(0));
             let loud = app.air.lock().unwrap().loud.get(&id).copied().unwrap_or(-120.0);
@@ -103,6 +111,64 @@ pub fn run(app: &Arc<App>) {
             w = None;
         }
     }
+}
+
+/// Le texte de l'émission en lignes, et le nombre de mots avant chacune.
+#[derive(Default)]
+struct Script {
+    of: (String, usize),
+    lines: Vec<(usize, String)>,
+    words: usize,
+}
+
+impl Script {
+    fn set(&mut self, k: &mut Cache, s: &str, w: usize, h: usize) {
+        if self.of.0 == s && self.of.1 == w {
+            return;
+        }
+        let z = h as f32 / 1080.0;
+        (self.of, self.lines, self.words) = ((s.into(), w), vec![], 0);
+        for p in s.lines().filter(|p| !p.trim().is_empty()) {
+            for l in k.wrap(Face::Semi, READ * z, p, w as f32 - 260.0 * z, usize::MAX) {
+                let n = l.split_whitespace().count();
+                self.lines.push((self.words, l));
+                self.words += n;
+            }
+            self.lines.push((self.words, String::new()));
+        }
+    }
+
+    /// La ligne de ce mot, et ce qui en est déjà lu.
+    fn at(&self, word: f64) -> f32 {
+        let i = self.lines.partition_point(|l| l.0 as f64 <= word).saturating_sub(1);
+        let first = self.lines.get(i).map_or(0, |l| l.0);
+        let next = self.lines.get(i + 1).map_or(self.words, |l| l.0);
+        i as f32 + ((word - first as f64) / (next - first).max(1) as f64).clamp(0.0, 1.0) as f32
+    }
+}
+
+/// La taille du texte lu, pour 1080 lignes.
+const READ: f32 = 92.0;
+
+/// Le prompteur : le texte sur du noir, la ligne à lire au tiers de l'écran.
+fn prompter(k: &mut Cache, u: &mut [u8], w: usize, h: usize, t: &mut Script, s: &Value, now: i64) {
+    t.set(k, s["script"].as_str().unwrap_or_default(), w, h);
+    let z = h as f32 / 1080.0;
+    u.as_chunks_mut::<4>().0.fill([128, 16, 128, 16]);
+    let p = &s["prompt"];
+    let ran = if p["on"] == true { (now - p["at"].as_i64().unwrap_or(now)).max(0) as f64 / 60_000.0 } else { 0.0 };
+    let word = p["pos"].as_f64().unwrap_or(0.0) + ran * p["wpm"].as_f64().unwrap_or(0.0);
+    let (step, top) = (READ * 1.32 * z, h as f32 * 0.36);
+    let from = t.at(word.min(t.words as f64));
+    let mut c = Canvas::new(u, w, 0..h);
+    for (i, (_, l)) in t.lines.iter().enumerate() {
+        let y = top + (i as f32 - from) * step;
+        if y > -step && y < h as f32 + step {
+            c.text(k, Face::Semi, READ * z, 0.0, 130.0 * z, y, Align::Left, WHITE, l);
+        }
+    }
+    let px = |v: f32| (v * z).round() as i32;
+    c.round(px(48.0), top as i32 - px(34.0), px(10.0), px(68.0), [px(5.0); 4], RED, 255);
 }
 
 fn clock(ms: i64) -> String {
@@ -440,6 +506,15 @@ mod tests {
                 if let Ok(d) = std::env::var("STUDIO_SHOTS") {
                     std::fs::write(format!("{d}/{i}-{h}.uyvy"), &u).unwrap();
                 }
+            }
+            let mut u = vec![0; w * h * 2];
+            let text = "Bonsoir et bienvenue dans Le Club, ce soir nous parlons de l’école. ".repeat(9);
+            let s = json!({ "script": format!("{text}\n\n{text}"), "prompt": { "show": true, "on": true, "pos": 12.0, "wpm": 150, "at": now - 4000 } });
+            let mut t = Script::default();
+            prompter(&mut k, &mut u, w, h, &mut t, &s, now);
+            assert!(t.words == 216 && t.at(0.0) == 0.0 && t.at(216.0) as usize == t.lines.len() - 1);
+            if let Ok(d) = std::env::var("STUDIO_SHOTS") {
+                std::fs::write(format!("{d}/prompt-{h}.uyvy"), &u).unwrap();
             }
             let v = strata_mxl::Video { width: w as u32, height: h as u32, rate: (50, 1), interlaced: false };
             let p = mix::pic(&mix::neutral(&v), &v, None);

@@ -189,6 +189,12 @@ async fn outputs(State(h): State<Arc<Hub>>) -> Json<Value> {
             json!({ "id": a.channel(&c), "name": name, "many": true, "outputs": [], "block": a.id,
                 "flow": on.then(|| a.flow(&c)), "active": on })
         }));
+        // Du son seul ; un retour d'invité porte le nom de l'entrée de Call en face.
+        let on = a.out.video.lock().unwrap().is_some();
+        l.extend(dests::returns(&a).into_iter().map(|(c, name, _)| {
+            json!({ "id": a.channel(&c), "name": name, "many": true, "outputs": [], "block": a.id, "audio": true,
+                "flow": on.then(|| a.flow(&c)), "active": on })
+        }));
     }
     Json(json!({ "channels": l }))
 }
