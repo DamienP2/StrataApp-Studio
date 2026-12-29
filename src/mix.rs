@@ -542,6 +542,9 @@ fn listen(app: &App, mxl: &Mxl, ears: &mut Ears, id: &str, from: u64, len: usize
     e.1.read(mxl, from.saturating_sub(LATE_NS * 48 / 1_000_000), len)
 }
 
+/// Un son qui repart : le canal de l'invité (None : l'oreillette), et ses échantillons.
+type Return = (Option<u8>, Vec<f32>);
+
 /// Le son d'une image : les micros mélangés, ou celui de la console ; et la voix de chacun, avec son canal de Call.
 #[allow(clippy::too_many_arguments)]
 fn sound(
@@ -553,7 +556,7 @@ fn sound(
     mix: &mut Mix,
     from: u64,
     len: usize,
-) -> (Vec<f32>, Vec<(Option<u8>, Vec<f32>)>) {
+) -> (Vec<f32>, Vec<Return>) {
     ears.retain(|id, _| c.input(id).is_some());
     let mut heard: HashMap<String, Vec<Vec<f32>>> = HashMap::new();
     let mut read = |id: &str| -> Vec<Vec<f32>> {

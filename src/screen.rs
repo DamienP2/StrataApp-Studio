@@ -110,7 +110,8 @@ pub fn view(app: &App) -> Value {
         let id = app.shows(s, p);
         let cam = c.input(&id).map(|i| &i.name);
         json!({ "id": p.id, "name": p.name, "role": p.role, "cam": id, "shot": cam, "light": light(app, &id),
-            "state": g["tests"][&p.id]["state"], "other": other })
+            "state": g["tests"][&p.id]["state"], "other": other,
+            "page": g["page"], "remote": p.remote, "tall": s.tall })
     });
     json!({
         "power": power::view(app),

@@ -4,8 +4,8 @@ import { toast } from '@strata/ui';
 import type { State } from './types';
 import { setClock } from './util';
 
-/** Le studio de la page : celui de son adresse (`/studio/<nom>`), sinon celui que donne le serveur (son poste). */
-const named = location.pathname.match(/^\/studio\/([\w-]+)\/?$/)?.[1];
+/** Le studio de la page : celui de son adresse (`/studio/<nom>`, `/regie/<nom>`, `/retour/<nom>`), sinon celui que donne le serveur (son poste). */
+const named = location.pathname.match(/^\/(?:studio|regie|retour)\/([\w-]+)\/?$/)?.[1];
 let room = named ? `~${named}` : (location.pathname.match(/^\/s\/([\w-]+)\/?/)?.[1] ?? '');
 export const setRoom = (id: string) => void (room ||= id);
 /** L'adresse d'une demande, dans ce studio. */
@@ -25,7 +25,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 }
 
 /** Attend chaque changement ; rend de quoi arrêter. */
-export function follow(on: (s: State) => void, up: (ok: boolean) => void): () => void {
+export function follow(on: (s: State) => void, up: (ok: boolean) => void, desk = false): () => void {
   const stop = new AbortController();
   let v = '';
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -36,7 +36,7 @@ export function follow(on: (s: State) => void, up: (ok: boolean) => void): () =>
       const late = setTimeout(end, 30000);
       stop.signal.addEventListener('abort', end);
       try {
-        const r = await api<{ v: string; now: number; state: State | null }>('GET', `/api/state?v=${v}`, undefined, cut.signal);
+        const r = await api<{ v: string; now: number; state: State | null }>('GET', `/api/state?v=${v}${desk ? '&desk=true' : ''}`, undefined, cut.signal);
         if (stop.signal.aborted) return;
         v = r.v;
         setClock(r.now, r.state?.zone);
@@ -113,6 +113,13 @@ const FR: Record<string, string> = {
   'the copy takes too long': 'La copie est trop longue',
   'the copy failed': 'La copie a échoué',
   'this file is too big': 'Fichier trop gros',
+  'this station does not belong to this studio': 'Ce poste n’est pas celui de ce studio',
+  'this channel of Air is not connected to the studio': 'Cette voie d’Air n’est pas reliée à Studio dans le Routage',
+  'the disk is full': 'Disque plein',
+  'the server is busy': 'Le serveur est très chargé',
+  'this player does not answer': 'Ce lecteur ne répond pas',
+  'this player is recording': 'Ce lecteur enregistre',
+  'this video is not on the player yet': 'La vidéo n’est pas encore arrivée sur ce lecteur',
   stopped: 'Studio s’est arrêté pendant la fabrication',
   'the settings cannot be written': 'Réglages non enregistrés',
 };

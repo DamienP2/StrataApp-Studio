@@ -184,6 +184,8 @@ struct Good {
 pub struct Guide {
     /// La personne essayée maintenant, et l'essai de chacun.
     pub who: String,
+    /// La page du contrôle où l'on s'occupe d'elle : `camera`, `cadre`, `micro`, `distance`, `fonction` (vide : l'essai).
+    pub page: String,
     pub tests: HashMap<String, Test>,
     /// La fin du décompte, et si l'on passe en direct.
     pub count: Option<(i64, bool)>,
@@ -343,7 +345,7 @@ pub fn framing(app: &Arc<App>, who: &str, auto: bool, size: &str) -> ApiResult<(
 }
 
 /// Une personne s'essaie (vide : plus personne) ; sa caméra motorisée revient sur elle.
-pub fn try_out(app: &Arc<App>, who: &str) {
+pub fn try_out(app: &Arc<App>, who: &str, page: &str) {
     {
         let mut g = app.guide.lock().unwrap();
         // L'écran de contrôle revient au tournage du jour.
@@ -351,7 +353,7 @@ pub fn try_out(app: &Arc<App>, who: &str) {
         if !who.is_empty() && g.tests.get(who).is_none_or(|t| t.state != "ok") {
             g.tests.insert(who.into(), Test::fresh());
         }
-        g.who = who.into();
+        (g.who, g.page) = (who.into(), page.chars().take(20).collect());
     }
     let c = app.config();
     if let Some(p) = c.current().and_then(|s| s.people.iter().find(|p| p.id == who)) {
@@ -578,6 +580,7 @@ pub fn view(app: &App) -> Value {
     let g = app.guide.lock().unwrap();
     json!({
         "who": g.who,
+        "page": g.page,
         "tests": g.tests.iter().map(|(k, t)| (k.clone(), json!({ "state": t.state, "other": t.other }))).collect::<serde_json::Map<_, _>>(),
         "count": g.count.map(|(at, live)| json!({ "at": at, "live": live })),
         "redo": g.redo.as_ref().map(|r| {

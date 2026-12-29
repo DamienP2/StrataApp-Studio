@@ -5,8 +5,8 @@ import { ArrowRight, Check, Download, Pause, Play, Power, Server, Sparkles } fro
 import { api, here, report, said } from '../api';
 import type { Mark, Take } from '../types';
 import { size } from '../util';
-import type { Trip } from './Journey';
-import { Lines, act, type Line } from './Power';
+import { Lines, act, type Line, type Trip } from './Power';
+import './guide.css';
 import { B, Eye, Steps, lasts, mmss, of } from './parts';
 
 const NAME = (m: Mark) => (m.kind === 'hold' ? 'Image d’attente' : m.question ? 'On reprend la question' : 'On reprend la réponse');

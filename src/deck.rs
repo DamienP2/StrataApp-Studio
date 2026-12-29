@@ -900,7 +900,7 @@ fn go(app: &Arc<App>, d: Do, live: bool) -> Result<(), String> {
             .map_err(|e| e.1)
         }
         Do::Test(who) => {
-            guide::try_out(app, &who);
+            guide::try_out(app, &who, "");
             Ok(())
         }
         Do::Now => {

@@ -23,13 +23,13 @@ export interface Item { id: string; name: string; ms: number; video: boolean; st
 const SOUND = /\.(wav|mp3|m4a|aac|flac|ogg|opus|aiff?)$/i;
 const PICTURE = /\.(jpe?g|png|tiff?|bmp|webp)$/i;
 const thumbOf = (j: Jingle) => (j.video ? here(`/api/media/${j.id}/thumb`) : null);
-const itemOf = (j: Jingle): Item => ({ ...j, thumb: thumbOf(j) });
+export const itemOf = (j: Jingle): Item => ({ ...j, thumb: thumbOf(j) });
 
 interface Seen { items: Item[]; dirs: string[]; wait: boolean; error: string }
-interface At { server: string; dir: string }
+export interface At { server: string; dir: string }
 
 /** Ce que contient un endroit. */
-function useItems(s: Show, place: Place, q: string, at: At): Seen {
+export function useItems(s: Show, place: Place, q: string, at: At): Seen {
   const [got, set] = useState<Seen & { key: string }>({ key: '', items: [], dirs: [], wait: true, error: '' });
   const key = JSON.stringify([place, place === 'mam' ? q : '', at]);
   useEffect(() => {

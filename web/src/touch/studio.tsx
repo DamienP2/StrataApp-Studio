@@ -1,0 +1,64 @@
+// Ce que la tablette et la régie partagent : le studio, ce que je peux, et de quoi changer l'émission.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { api, follow, report, setRoom } from '../api';
+import { connect } from '../live';
+import type { Me, Person, Right, Show, State } from '../types';
+import { setClock } from '../util';
+import type { Ctx } from './kit';
+
+/** `desk` : c'est la page de la régie. */
+export function useStudio(desk: boolean) {
+  const [me, setMe] = useState<Me | null>(null);
+  const [w, show] = useState<State | null>(null);
+  const [up, setUp] = useState(true);
+  const cur = useRef<State | null>(null);
+  const setW = (s: State) => ((cur.current = s), show(s));
+  useEffect(() => {
+    let off = () => {};
+    let on = true;
+    const ask = () => void api<Me>('GET', '/api/me').then((m) => {
+      if (!on) return;
+      setRoom(m.studio);
+      setMe(m);
+      connect();
+      off = follow(setW, setUp, desk);
+    }, () => on && (setUp(false), setTimeout(ask, 2500)));
+    ask();
+    return () => ((on = false), off());
+  }, []);
+  // Ce qui n'a pas marché côté serveur, une fois.
+  const told = useRef<number | null>(null);
+  useEffect(() => {
+    if (!w) return;
+    if (told.current !== null) w.told.filter((t) => t[0] > told.current!).forEach((t) => report(new Error(t[1])));
+    told.current = Math.max(w.told.at(-1)?.[0] ?? 0, told.current ?? 0);
+  }, [w?.told]);
+  const does = useMemo(() => {
+    /** L'état de cet instant : après un changement, la page suivante en dépend. */
+    const fresh = async () => {
+      const r = await api<{ now: number; state: State }>('GET', '/api/state?v=');
+      setClock(r.now, r.state.zone);
+      setW(r.state);
+      return r.state;
+    };
+    const put = async (b: Partial<Show>) => {
+      const s = cur.current?.show;
+      if (!s) return false;
+      setW({ ...cur.current!, show: { ...s, ...b } });
+      try {
+        await api('PATCH', `/api/shows/${s.id}`, b);
+        return true;
+      } catch (e) {
+        report(e);
+        void fresh().catch(() => {});
+        return false;
+      }
+    };
+    const who = (id: string, b: Partial<Person>) => put({ people: cur.current!.show!.people.map((p) => (p.id === id ? { ...p, ...b } : p)) });
+    return { fresh, put, who };
+  }, []);
+  const can = (r: Right) => !!me?.rights.includes(r);
+  const place = me?.studios.find((s) => s.id === me.studio)?.name ?? 'Studio';
+  const base = w && me && ({ w, s: w.show, airs: me.airs, can, place, put: does.put, who: does.who } satisfies Partial<Ctx>);
+  return { me, w, up, can, place, cur, base, ...does };
+}

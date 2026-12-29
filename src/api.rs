@@ -58,6 +58,7 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/guide/hold", post(hold))
         .route("/api/shows/{id}/invites", post(invite))
         .route("/api/shows/{id}/invites/{person}", get(link).delete(uninvite))
+        .route("/api/shows/{id}/invites/{person}/mail", post(mail))
         .route("/api/power", post(power))
         .route("/api/auto", post(auto))
         .route("/api/source", post(source))
@@ -704,11 +705,13 @@ async fn improvise(Room(s): Room, me: User) -> ApiResult<StatusCode> {
 struct Who {
     #[serde(default)]
     who: String,
+    #[serde(default)]
+    page: String,
 }
 
 async fn try_out(Room(s): Room, me: User, Json(b): Json<Who>) -> ApiResult<StatusCode> {
     me.need(user::PEOPLE)?;
-    guide::try_out(&s, &b.who);
+    guide::try_out(&s, &b.who, &b.page);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -931,6 +934,26 @@ async fn link(Room(s): Room, me: User, Path((id, p)): Path<(String, String)>) ->
     let p = invited(&s, &id, &p)?;
     let path = format!("/api/invites/{}/link", crate::core::enc(&p.invite));
     blocking(move || s.core.ask("call", "GET", &path, None, Some(&hand(&me))).map(Json).map_err(call)).await?
+}
+
+#[derive(Deserialize)]
+struct Mail {
+    email: String,
+}
+
+/// Son lien lui part par e-mail, tout de suite ; renvoyé, c'est le même.
+async fn mail(
+    Room(s): Room,
+    me: User,
+    Path((id, p)): Path<(String, String)>,
+    Json(b): Json<Mail>,
+) -> ApiResult<StatusCode> {
+    me.need(user::INVITE)?;
+    let p = invited(&s, &id, &p)?;
+    let path = format!("/api/invites/{}", crate::core::enc(&p.invite));
+    let ask = json!({ "email": b.email.trim(), "send": "now" });
+    blocking(move || s.core.ask("call", "PATCH", &path, Some(&ask), Some(&hand(&me))).map_err(call)).await??;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Il ne vient plus : son lien ne marche plus.
