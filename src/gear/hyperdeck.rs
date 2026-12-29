@@ -140,6 +140,12 @@ fn run(r: &Recorder, desk: &Desk, stay: &dyn Fn() -> bool) -> Result<(), String>
                     format!("record: name: {}\r\n", super::plain(&name))
                 }
                 Order::Stop => "stop\r\n".into(),
+                Order::Play { name, repeat } => {
+                    desk.note(|s| s.error = String::new());
+                    let name = name.replace(['\r', '\n'], "");
+                    // Une liste d'un seul clip : le bon, quel que soit le reste du disque.
+                    format!("preview: enable: false\r\nclips clear\r\nclips add: name: {name}\r\ngoto: clip id: 1\r\nplay: single clip: true loop: {repeat}\r\n")
+                }
                 _ => continue,
             };
             s.write_all(m.as_bytes()).map_err(gone)?;
@@ -205,6 +211,22 @@ pub fn clips(r: &Recorder, start: &str) -> Result<Vec<(String, u64)>, String> {
 pub fn bring(r: &Recorder, path: &str, to: &Path, step: &mut dyn FnMut(u64) -> bool) -> Result<u64, String> {
     let mut o = std::fs::File::create(to).map_err(|e| e.to_string())?;
     files(r)?.get(path, &mut o, step)
+}
+
+/// Pose un fichier sur son disque (le premier qui en a un).
+pub fn put(r: &Recorder, from: &Path, name: &str) -> Result<(), String> {
+    let mut f = files(r)?;
+    let disks: Vec<String> = f.list("/")?.into_iter().filter(|i| i.dir).map(|i| i.name).collect();
+    let mut why = "Pas de disque".to_string();
+    // Certains modèles ont un dossier par disque, d'autres tout à la racine.
+    for d in disks.iter().map(|d| format!("/{d}/{name}")).chain([format!("/{name}")]) {
+        let mut file = std::fs::File::open(from).map_err(|e| e.to_string())?;
+        match f.put(&d, &mut file) {
+            Ok(_) => return Ok(()),
+            Err(e) => why = e,
+        }
+    }
+    Err(why)
 }
 
 pub fn follow(app: &Arc<App>) {

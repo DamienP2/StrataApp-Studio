@@ -27,8 +27,9 @@ type Frames = BTreeMap<u16, Vec<f32>>;
 
 #[derive(Default)]
 struct Want {
-    /// L'ambiance demandée ; vide : éteint.
+    /// L'ambiance demandée ; vide : éteint. Et le niveau des projecteurs que l'émission change.
     scene: String,
+    levels: BTreeMap<String, u8>,
     /// Un essai depuis les réglages, avec des lumières peut-être pas enregistrées.
     look: Option<(Lights, String, Instant)>,
     blink: Option<(Lights, String, Instant)>,
@@ -57,6 +58,10 @@ impl Dmx {
 
     pub fn locate(&self, l: Lights, id: &str) {
         self.set(|w| w.blink = Some((l, id.into(), Instant::now())));
+    }
+
+    pub fn levels(&self, l: BTreeMap<String, u8>) {
+        self.set(|w| w.levels = l);
     }
 
     pub fn stop(&self) {
@@ -122,12 +127,21 @@ fn channels(f: &Fixture, l: &Look) -> Vec<f32> {
 type Held = BTreeMap<String, Look>;
 
 /// Les univers d'une ambiance ; sans elle, tout est éteint.
-fn frames(l: &Lights, scene: &str, held: &Held, blink: Option<(&str, bool)>) -> Frames {
+fn frames(
+    l: &Lights,
+    scene: &str,
+    held: &Held,
+    levels: &BTreeMap<String, u8>,
+    blink: Option<(&str, bool)>,
+) -> Frames {
     let looks = l.scenes.iter().find(|s| s.id == scene).map_or(&[][..], |s| &s.looks);
     let mut out = Frames::new();
     for f in &l.fixtures {
         let dark = || Look { level: 0, ..held.get(&f.id).cloned().unwrap_or(Look { white: 4300, ..Look::default() }) };
         let mut look = looks.iter().find(|x| x.fixture == f.id).cloned().unwrap_or_else(dark);
+        if let Some(n) = levels.get(&f.id).filter(|_| !scene.is_empty()) {
+            look.level = *n;
+        }
         if let Some((_, on)) = blink.filter(|(id, _)| *id == f.id) {
             look.level = if on { 100 } else { 0 };
         }
@@ -250,7 +264,9 @@ pub fn run(app: &Arc<App>) {
     // Studio vient de repartir : l'ambiance en cours continue, sans repasser par le noir.
     let mut was = app.scene.lock().unwrap().clone();
     app.dmx.scene(&was);
-    let mut now = frames(&app.studio().lights, &was, &held, None);
+    app.dim();
+    let levels = app.dmx.want.lock().unwrap().levels.clone();
+    let mut now = frames(&app.studio().lights, &was, &held, &levels, None);
     let (mut from, mut goal) = (now.clone(), now.clone());
     let (mut since, mut fade, mut sent) = (Instant::now(), Duration::ZERO, None::<Instant>);
     loop {
@@ -261,7 +277,7 @@ pub fn run(app: &Arc<App>) {
             return;
         }
         let st = app.studio();
-        let (lights, scene, blink, trying) = {
+        let (lights, scene, levels, blink, trying) = {
             let mut w = app.dmx.want.lock().unwrap();
             w.look = w.look.take().filter(|l| l.2.elapsed() < HOLD);
             w.blink = w.blink.take().filter(|b| b.2.elapsed() < BLINK);
@@ -269,9 +285,9 @@ pub fn run(app: &Arc<App>) {
                 w.blink.as_ref().map(|(l, id, at)| (l.clone(), id.clone(), at.elapsed().as_millis() / 300 % 2 == 0));
             let trying = w.look.is_some() || blink.is_some();
             match (&w.look, &blink) {
-                (Some((l, id, _)), _) => (l.clone(), id.clone(), blink, trying),
-                (_, Some((l, ..))) => (l.clone(), w.scene.clone(), blink, trying),
-                _ => (st.lights.clone(), w.scene.clone(), blink, trying),
+                (Some((l, id, _)), _) => (l.clone(), id.clone(), BTreeMap::new(), blink, trying),
+                (_, Some((l, ..))) => (l.clone(), w.scene.clone(), w.levels.clone(), blink, trying),
+                _ => (st.lights.clone(), w.scene.clone(), w.levels.clone(), blink, trying),
             }
         };
         let node = lights.kind == "node";
@@ -281,7 +297,7 @@ pub fn run(app: &Arc<App>) {
             held.insert(x.fixture.clone(), x.clone());
         }
         let next = if node {
-            frames(&lights, &scene, &held, blink.as_ref().map(|(_, id, on)| (id.as_str(), *on)))
+            frames(&lights, &scene, &held, &levels, blink.as_ref().map(|(_, id, on)| (id.as_str(), *on)))
         } else {
             Frames::new()
         };
@@ -383,14 +399,18 @@ mod tests {
             scenes: vec![Scene { id: "s".into(), looks: vec![look("b", 100, 10_000, "")], ..Scene::default() }],
             ..Lights::default()
         };
-        let on = frames(&l, "s", &Held::new(), None);
+        // Un projecteur réglé à la main dans l'émission ; pas quand tout est éteint.
+        let hand = BTreeMap::from([("a".to_string(), 0u8)]);
+        assert_eq!(frames(&l, "s", &Held::new(), &hand, None)[&1][0], 0.0);
+        assert_eq!(frames(&l, "", &Held::new(), &BTreeMap::from([("a".into(), 80)]), None)[&1][0], 0.0);
+        let on = frames(&l, "s", &Held::new(), &BTreeMap::new(), None);
         assert_eq!((on[&1][0], on[&1][510], on[&1][511]), (0.0, 255.0, 255.0));
-        assert_eq!(frames(&l, "", &Held::new(), Some(("a", true)))[&1][0], 255.0);
-        let half = mix(&frames(&l, "", &Held::new(), None), &on, 0.5);
+        assert_eq!(frames(&l, "", &Held::new(), &BTreeMap::new(), Some(("a", true)))[&1][0], 255.0);
+        let half = mix(&frames(&l, "", &Held::new(), &BTreeMap::new(), None), &on, 0.5);
         assert_eq!(half[&1][510], 127.5);
         // En s'éteignant, il garde sa teinte.
         let held = Held::from([("b".to_string(), l.scenes[0].looks[0].clone())]);
-        let off = frames(&l, "", &held, None);
+        let off = frames(&l, "", &held, &BTreeMap::new(), None);
         assert_eq!((off[&1][510], off[&1][511]), (0.0, 255.0));
     }
 

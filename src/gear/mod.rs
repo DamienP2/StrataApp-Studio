@@ -63,6 +63,13 @@ pub enum Order {
         iso: bool,
     },
     Stop,
+    /// Ce que sort une sortie AUX : l'enregistreur qui est au bout du câble l'enregistre.
+    Aux(u8, u32),
+    /// Lit un fichier de son disque, une fois ou en boucle.
+    Play {
+        name: String,
+        repeat: bool,
+    },
     /// Une macro (ATEM, son numéro) ou un preset (vMix, son fichier).
     Setup(String),
 }

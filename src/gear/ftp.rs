@@ -118,6 +118,18 @@ impl Ftp {
             (_, t) => Err(no(t)),
         }
     }
+
+    /// Envoie un fichier.
+    pub fn put(&mut self, path: &str, from: &mut impl Read) -> Result<u64, String> {
+        let mut d = self.data(&format!("STOR {path}"))?;
+        let _ = d.set_write_timeout(Some(WAIT));
+        let n = std::io::copy(from, &mut d).map_err(no)?;
+        drop(d);
+        match self.answer()? {
+            (200..=299, _) => Ok(n),
+            (_, t) => Err(no(t)),
+        }
+    }
 }
 
 /// Une ligne de liste : `-rw-r--r-- 1 u g 1234 Dec 28 10:00 Mon fichier.mov`.
@@ -196,6 +208,13 @@ pub mod tests {
                                 }
                                 send(out.as_bytes());
                             }
+                            "STOR" => {
+                                w.write_all(b"150 go\r\n").unwrap();
+                                let mut b = vec![];
+                                data.take().unwrap().accept().unwrap().0.read_to_end(&mut b).unwrap();
+                                let ok = v.starts_with("/1/") && !b.is_empty();
+                                w.write_all(if ok { b"226 done\r\n" } else { b"550 no disk\r\n" }).unwrap();
+                            }
                             "RETR" => match files.iter().find(|f| f.0 == v.trim_matches('/')) {
                                 Some(f) => send(&f.1),
                                 None => w.write_all(b"550 no such file\r\n").unwrap(),
@@ -220,5 +239,7 @@ pub mod tests {
         assert_eq!(f.get("/1/Debat 01.mov", &mut out, &mut |_| true).unwrap(), 3_000_000);
         assert!(out.len() == 3_000_000 && f.get("/1/no.mov", &mut vec![], &mut |_| true).is_err());
         assert!(f.list("/a\r\nDELE x").is_err());
+        assert_eq!(f.put("/1/Generique.mov", &mut &b"film"[..]).unwrap(), 4);
+        assert!(f.put("/9/Generique.mov", &mut &b"film"[..]).is_err());
     }
 }

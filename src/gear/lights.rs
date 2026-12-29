@@ -105,6 +105,7 @@ impl App {
         if one.is_none() && !id.is_empty() {
             return Err("this is no longer here".into());
         }
+        self.dim();
         self.dmx.scene(id);
         if l.kind != "node" {
             tell(l, one)?;
@@ -115,6 +116,11 @@ impl App {
             Ok(())
         });
         Ok(())
+    }
+
+    /// Les niveaux de l'émission en cours, projecteur par projecteur : un node seulement (une console a les siens).
+    pub fn dim(&self) {
+        self.dmx.levels(self.config().current().map(|s| s.levels.clone()).unwrap_or_default());
     }
 
     /// Essaye des lumières, même pas enregistrées ; jamais pendant un tournage.

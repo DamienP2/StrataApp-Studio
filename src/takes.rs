@@ -260,14 +260,16 @@ enum PicOf {
 /// Les fichiers d'une émission.
 fn wants(app: &App, s: &Show, guided: bool) -> Vec<Want> {
     let c = app.config();
+    // Ce que cet enregistreur-ci garde : le reste ne va que sur les autres.
+    let here = |flow: &str| s.to(&app.studio(), flow).iter().any(|x| x == "strata");
     // Le journaliste relit l'émission et reçoit ses extraits verticaux : ces deux-là sont toujours enregistrés.
     let upright = guided && rec::upright(&app.profiles.read().unwrap(), &c.video).is_some();
-    let on = |k: &str| s.record.iter().any(|r| r == k) || (guided && k == "pgm") || (upright && k == "vertical");
+    let on = |k: &str| s.record.iter().any(|r| r == k) || (guided && k == "pgm") || ((upright || s.tall) && k == "vertical");
     let mut l = vec![];
     let ours = |id: &str| Snd(vec![format!("{}/audio", app.flow(id))], None, 0);
     let st = app.studio();
     for (kind, name, back) in [("pgm", "PGM", "mpgm"), ("clean", "CLEAN", "mclean")] {
-        if !on(kind) && !(kind == "pgm" && on("mp3")) {
+        if (!on(kind) || !here(kind)) && !(kind == "pgm" && on("mp3")) {
             continue;
         }
         // Ce que sort le mélangeur, s'il arrive sur le serveur ; sinon Studio le fait lui-même.
@@ -293,7 +295,7 @@ fn wants(app: &App, s: &Show, guided: bool) -> Vec<Want> {
     }
     if on("cams") {
         let more = crate::insert::sources(app, s).into_iter().map(|x| x.0);
-        for id in app.cams(s).into_iter().chain(more) {
+        for id in app.cams(s).into_iter().chain(more).filter(|id| !s.noiso.contains(id) && here(id)) {
             let Some(i) = c.input(&id) else { continue };
             let flows = app.feeds.get(&id).map(|f| f.source.audio.clone()).filter(|a| !a.is_empty());
             // Une caméra sans son garde celui de l'émission : de quoi la caler au montage.
@@ -614,14 +616,48 @@ fn clip_name(app: &App, show: &str, at: i64) -> String {
 }
 
 /// Un ordre aux appareils qui enregistrent avec Studio ; il reçoit s'ils gardent toutes les entrées.
+/// L'ordre d'enregistrer ne va qu'à ceux qui ont un flux de l'émission ; avant, l'ATEM leur donne le bon.
 fn devices(app: &App, order: impl Fn(bool) -> Order) {
+    let (st, c) = (app.studio(), app.config());
     let l = app.recorders.lock().unwrap();
-    for r in &app.studio().recorders {
+    let start = matches!(order(false), Order::Record { .. });
+    let flows = c.current().filter(|_| start).map(|s| flows(app, s));
+    for r in &st.recorders {
+        if let (Some(f), Some(s)) = (&flows, c.current()) {
+            let mixer = r.kind == "mixer";
+            let Some(flow) = f.iter().find(|f| mixer || s.to(&st, f).contains(&r.id)) else { continue };
+            if mixer && s.to.get("pgm").is_some_and(|l| !l.contains(&r.id)) {
+                continue;
+            }
+            if let Some(n) = Some(r.aux).filter(|n| *n > 0 && !mixer).and_then(|_| bus(app, flow)) {
+                app.desk.order(Order::Aux(r.aux, n));
+            }
+        }
         if r.kind == "mixer" && app.studio().mixer.on() {
             app.desk.order(order(r.records == "iso"));
         } else if let Some(d) = l.get(&r.id) {
             d.order(order(false));
         }
+    }
+}
+
+/// Ce que l'émission enregistre : PGM, CLEAN, les caméras gardées.
+fn flows(app: &App, s: &Show) -> Vec<String> {
+    let on = |k: &str| s.record.iter().any(|r| r == k);
+    let mut l = vec!["pgm".to_string()];
+    l.extend(on("clean").then(|| "clean".into()));
+    if on("cams") {
+        l.extend(app.cams(s).into_iter().filter(|c| !s.noiso.contains(c)));
+    }
+    l
+}
+
+/// Le numéro de ce flux sur un ATEM : son programme, son clean feed, l'entrée d'une caméra.
+fn bus(app: &App, flow: &str) -> Option<u32> {
+    match flow {
+        "pgm" => Some(10010),
+        "clean" => Some(7001),
+        cam => app.studio().mixer.plug(cam).map(|p| app.slot(p)),
     }
 }
 

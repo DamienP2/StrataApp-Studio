@@ -40,6 +40,7 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/shows", post(add))
         .route("/api/shows/{id}", patch(edit).delete(drop_show))
         .route("/api/shows/{id}/open", post(open))
+        .route("/api/shows/{id}/keep", post(keep))
         .route("/api/setup", patch(setup))
         .route("/api/dress", get(items))
         .route("/api/takes", get(list))
@@ -143,6 +144,7 @@ fn view(app: &App) -> Value {
     let decks = st.recorders.iter().map(|r| {
         let s = recorders.get(&r.id).map(|d| d.seen());
         json!({ "id": r.id, "name": r.name, "online": s.as_ref().is_some_and(|s| s.online), "recording": s.as_ref().and_then(|s| s.recording),
+            "kind": r.kind, "records": r.records, "aux": r.aux, "left": s.as_ref().and_then(|s| s.left),
             "error": s.map(|s| s.error).unwrap_or_default() })
     });
     json!({
@@ -154,7 +156,7 @@ fn view(app: &App) -> Value {
         "set": screen::set(app),
         "looks": st.lights.scenes.iter().map(|s| (s.id.clone(), json!(s.looks))).collect::<Map<_, _>>(),
         "lights": (!st.lights.kind.is_empty()).then(|| json!({ "on": *app.scene.lock().unwrap(), "error": *app.dark.lock().unwrap(),
-            "scenes": st.lights.scenes.iter().map(|s| json!({ "id": s.id, "name": s.name })).collect::<Vec<_>>() })),
+            "each": st.lights.kind == "node", "scenes": st.lights.scenes.iter().map(|s| json!({ "id": s.id, "name": s.name })).collect::<Vec<_>>() })),
         "guests": calls::view(app),
         "decks": decks.collect::<Vec<_>>(),
         "store": app.servers.read().unwrap().iter().find(|s| s["id"] == st.store.server.as_str()).map(|s| json!({ "name": s["name"], "dir": st.store.dir })),
@@ -308,12 +310,12 @@ async fn drop_show(Room(s): Room, me: User, Path(id): Path<String>) -> ApiResult
 fn right(k: &str) -> Option<&'static str> {
     Some(match k {
         "name" => user::SHOWS,
-        "people" | "free" | "minutes" | "off" | "rare" | "sound" => user::PEOPLE,
+        "people" | "free" | "minutes" | "off" | "rare" | "sound" | "script" => user::PEOPLE,
         "sources" => user::SOURCES,
         "jingles" | "screens" => user::JINGLES,
-        "lights" => user::LIGHTS,
+        "lights" | "levels" => user::LIGHTS,
         "pace" | "manual" => user::PACE,
-        "record" => user::RECORD,
+        "record" | "noiso" | "to" | "tall" => user::RECORD,
         "send" => user::SEND,
         "copy" => user::EXPORT,
         "dress" => user::DRESS,
@@ -348,6 +350,13 @@ fn fix(s: &mut Show, st: &hub::Studio) -> Result<(), String> {
         || s.rare.len() > 64
         || s.jingles.len() > crate::media::MANY
         || s.screens.len() > 40
+        || s.levels.len() > 256
+        || s.noiso.len() > 64
+        || s.to.len() > 64
+        || s.to.values().any(|l| l.len() > 32)
+        || s.dress.items.len() > 40
+        || s.dress.titles.len() > 40
+        || s.script.len() > 60_000
     {
         return Err("this is too many".into());
     }
@@ -376,8 +385,14 @@ fn fix(s: &mut Show, st: &hub::Studio) -> Result<(), String> {
     }
     for j in &mut s.jingles {
         j.name = clean(&j.name, 60);
+        if !["", "side"].contains(&j.place.as_str()) && !j.place.starts_with("wall:") {
+            j.place.clear();
+        }
         j.settle();
     }
+    s.levels.values_mut().for_each(|v| *v = (*v).min(100));
+    s.dress.titles.iter_mut().for_each(|t| *t = clean(t, 120));
+    s.dress.titles.retain(|t| !t.is_empty());
     // Jamais l'emporte sur parfois.
     let off = std::mem::take(&mut s.rare);
     s.rare = off.into_iter().filter(|c| !s.off.contains(c)).collect();
@@ -399,9 +414,10 @@ async fn edit(
             me.need(r)?;
         }
     }
-    if b.contains_key("record") {
+    if ["record", "noiso", "to", "tall"].iter().any(|k| b.contains_key(*k)) {
         free(&s)?;
     }
+    let levels = b.contains_key("levels") || b.contains_key("lights");
     let scene = b.get("lights").and_then(|v| v.as_str()).map(str::to_string);
     let jingles = b.contains_key("jingles");
     let st = s.studio();
@@ -416,7 +432,17 @@ async fn edit(
         new.jingles.retain_mut(|j| {
             let was = x.jingles.iter().find(|w| w.id == j.id);
             was.is_some_and(|w| {
-                *j = Jingle { name: std::mem::take(&mut j.name), kind: std::mem::take(&mut j.kind), ..w.clone() };
+                let j2 = std::mem::take(j);
+                *j = Jingle {
+                    name: j2.name,
+                    kind: j2.kind,
+                    place: j2.place,
+                    repeat: j2.repeat,
+                    auto: j2.auto,
+                    // Un clip d'Air n'a pas de fichier ici : lui seul le lit.
+                    player: if w.clip.is_empty() { j2.player } else { w.player.clone() },
+                    ..w.clone()
+                };
                 true
             })
         });
@@ -425,6 +451,9 @@ async fn edit(
         Ok(())
     })?;
     s.dests.wake.ring();
+    if levels && me.airs(&s) {
+        s.dim();
+    }
     if jingles {
         insert::sweep(&s.data_dir, &s.config().shows);
     }
@@ -610,6 +639,33 @@ struct Begin {
     minutes: u32,
     #[serde(default)]
     sources: std::collections::BTreeMap<String, String>,
+    /// Réglée comme cette émission habituelle.
+    #[serde(default)]
+    like: String,
+}
+
+#[derive(Deserialize)]
+struct Keep {
+    name: String,
+}
+
+/// L'émission se garde pour la prochaine fois : ses réglages, sans personne ni vidéo. Le même nom la remplace.
+async fn keep(Room(s): Room, me: User, Path(id): Path<String>, Json(b): Json<Keep>) -> ApiResult<StatusCode> {
+    me.need(user::SHOWS)?;
+    let name = clean(&b.name, 60);
+    if name.is_empty() {
+        return Err(bad("a name is needed"));
+    }
+    s.change(|c| {
+        let mut new = c.shows.iter().find(|x| x.id == id).ok_or("this is no longer here")?.bare();
+        let had = c.shows.iter().find(|x| !x.quick && x.id != id && crate::model::same(&x.name, &name));
+        (new.id, new.last) = had.map_or_else(|| (new_id(), now_ms()), |x| (x.id.clone(), x.last.max(1)));
+        c.shows.retain(|x| x.id != new.id);
+        new.name = name;
+        c.shows.push(new);
+        Ok(())
+    })?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn begin(Room(s): Room, me: User, Json(b): Json<Begin>) -> ApiResult<Json<Value>> {
@@ -621,8 +677,8 @@ async fn begin(Room(s): Room, me: User, Json(b): Json<Begin>) -> ApiResult<Json<
     }
     let mut sources = b.sources;
     sources.retain(|id, how| id.len() <= 80 && insert::Doc::of(how) != insert::Doc::Off);
-    let w =
-        Wish { id: b.id, name, people: b.people.clamp(1, 16), minutes: b.minutes.min(600), sources, ..Wish::default() };
+    let (people, minutes) = (b.people.clamp(1, 16), b.minutes.min(600));
+    let w = Wish { id: b.id, name, people, minutes, sources, like: b.like, ..Wish::default() };
     let id = guide::begin(&s, &b.plan, w)?;
     s.dests.wake.ring();
     Ok(Json(json!({ "id": id })))
@@ -710,6 +766,9 @@ struct Guest {
     name: String,
     #[serde(default)]
     role: String,
+    /// Call lui écrit ; vide : on lui donne le lien.
+    #[serde(default)]
+    email: String,
 }
 
 fn call(e: crate::core::No) -> (StatusCode, String) {
@@ -730,7 +789,10 @@ async fn invite(Room(s): Room, me: User, Path(id): Path<String>, Json(b): Json<G
         let used = |i: &str| x.people.iter().any(|p| p.cam == i);
         let place = c.inputs.iter().filter(|i| !used(&i.id)).find_map(|i| Some((i.id.clone(), calls::canal(i)?)));
         let (input, n) = place.ok_or_else(|| bad("no call channel is free"))?;
-        let ask = json!({ "name": name, "role": role, "target": n, "show": x.name });
+        let mut ask = json!({ "name": name, "role": role, "target": n, "show": x.name });
+        if !b.email.trim().is_empty() {
+            ask["email"] = json!(b.email.trim());
+        }
         let v = s.core.ask("call", "POST", "/api/invites", Some(&ask), Some(&hand(&me))).map_err(call)?;
         let p = Person {
             id: new_id(),

@@ -118,6 +118,13 @@ pub struct Dress {
     pub on: bool,
     pub names: bool,
     pub item: String,
+    /// Les autres éléments dont elle se sert (un logo, un titre, un QR code), et celui qui porte les titres.
+    pub items: Vec<String>,
+    pub title: String,
+    /// Les titres, dans l'ordre.
+    pub titles: Vec<String>,
+    /// Rien ne s'affiche tout seul.
+    pub hand: bool,
 }
 
 /// Ce qu'est un média, et ce que devient le son avec lui : un jingle et un sujet (`in`) coupent les micros ; des images
@@ -137,6 +144,15 @@ pub struct Jingle {
     pub still: bool,
     /// Un de [`KINDS`].
     pub kind: String,
+    /// Où il se montre : en grand (vide), `side` (à côté de la personne), `wall:<écran>`.
+    pub place: String,
+    pub repeat: bool,
+    /// La réalisation le lance toute seule.
+    pub auto: bool,
+    /// Qui le lit : Studio (vide), un HyperDeck (son identifiant), `air:<voie>` ([`crate::player`]).
+    pub player: String,
+    /// Le clip d'Air : il n'a pas de fichier ici.
+    pub clip: String,
     /// Avant les genres : les micros se coupaient.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mute: Option<bool>,
@@ -204,9 +220,19 @@ pub struct Show {
     pub jingles: Vec<Jingle>,
     /// Ce que montre chaque écran du plateau au repos : un de ses médias, ou `black` (sans rien : son premier fond).
     pub screens: BTreeMap<String, String>,
-    /// Son ambiance lumière (une de celles du studio).
+    /// Son ambiance lumière (une de celles du studio), et le niveau des projecteurs qu'elle change (0 à 100).
     pub lights: String,
+    pub levels: BTreeMap<String, u8>,
     pub record: Vec<String>,
+    /// Les caméras qui ne s'enregistrent pas à part.
+    pub noiso: Vec<String>,
+    /// Où va chaque flux (`pgm`, `clean`, une caméra) : des enregistreurs du studio, et `strata`, ce serveur. Sans
+    /// rien : ce serveur, et les enregistreurs câblés dessus.
+    pub to: BTreeMap<String, Vec<String>>,
+    /// Le 9:16 est privilégié : les cadres et l'habillage tiennent dans sa bande, et il s'enregistre.
+    pub tall: bool,
+    /// Ce que lit le prompteur.
+    pub script: String,
     /// Les sorties réseau du Core lancées avec le tournage.
     pub send: Vec<String>,
     pub copy: Copy,
@@ -234,7 +260,12 @@ impl Default for Show {
             jingles: vec![],
             screens: BTreeMap::new(),
             lights: String::new(),
+            levels: BTreeMap::new(),
             record: ["pgm", "cams", "mics"].map(String::from).to_vec(),
+            noiso: vec![],
+            to: BTreeMap::new(),
+            tall: false,
+            script: String::new(),
             send: vec![],
             copy: Copy::default(),
             dress: Dress::default(),
@@ -301,6 +332,34 @@ impl Show {
     }
 }
 
+impl Show {
+    /// Gardée pour la prochaine fois : ses réglages, sans personne ni vidéo, sauf ce que montrent ses écrans.
+    pub fn bare(&self) -> Show {
+        let mut s = self.clone();
+        for (i, p) in s.people.iter_mut().enumerate() {
+            (p.name, p.role, p.invite) = (format!("Place {}", i + 1), String::new(), String::new());
+        }
+        s.people.retain(|p| !p.remote);
+        s.jingles.retain(|j| s.screens.values().any(|x| *x == j.id));
+        s.dress.titles.clear();
+        (s.script, s.manual, s.quick) = (String::new(), false, false);
+        s
+    }
+
+    /// Les enregistreurs de ce flux, `strata` compris ; l'émission montée reste toujours sur ce serveur : c'est elle
+    /// qu'on relit.
+    pub fn to(&self, st: &Studio, flow: &str) -> Vec<String> {
+        let wired = || st.recorders.iter().filter(|r| r.records == flow).map(|r| r.id.clone());
+        let mut l = self.to.get(flow).cloned().unwrap_or_else(|| wired().chain(["strata".into()]).collect());
+        // Un enregistreur dont le câble ne change pas n'enregistre que ce qu'il reçoit.
+        l.retain(|id| id == "strata" || st.recorders.iter().any(|r| r.id == *id && (r.records == flow || r.aux > 0)));
+        if flow == "pgm" && !l.iter().any(|x| x == "strata") {
+            l.push("strata".into());
+        }
+        l
+    }
+}
+
 /// Une émission demandée par le parcours : ce qu'on en sait, d'une liste du jour ou de la personne qui la crée.
 #[derive(Clone, Debug, Default)]
 pub struct Wish {
@@ -314,6 +373,8 @@ pub struct Wish {
     /// Qui vient : le nom, la fonction, si c'est qui mène.
     pub guests: Vec<(String, String, bool)>,
     pub sources: BTreeMap<String, String>,
+    /// Réglée comme cette émission habituelle.
+    pub like: String,
 }
 
 impl Config {
@@ -391,7 +452,11 @@ impl Config {
         let had = self.shows.iter().position(|s| !w.id.is_empty() && s.id == w.id);
         let i = had.or_else(|| self.shows.iter().position(named)).unwrap_or_else(|| {
             let ready = |s: &&Show| !s.quick;
-            let like = self.current().filter(ready).or(self.shows.iter().filter(ready).max_by_key(|s| s.last));
+            let model = self.shows.iter().find(|s| !w.like.is_empty() && s.id == w.like);
+            let like = model
+                .or(self.current().filter(ready))
+                .or(self.shows.iter().filter(ready).max_by_key(|s| s.last))
+                .map(Show::bare);
             let new = Show {
                 id: crate::new_id(),
                 last: 0,
@@ -403,7 +468,7 @@ impl Config {
                 // Une caméra écartée ne l'est que dans son émission : une nouvelle les a toutes.
                 off: vec![],
                 rare: vec![],
-                ..like.cloned().unwrap_or_default()
+                ..like.unwrap_or_default()
             };
             if new.quick {
                 self.shows.retain(|s| !s.quick);

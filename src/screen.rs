@@ -143,7 +143,20 @@ pub fn set(app: &App) -> Value {
 /// Ce que donne chaque projecteur dans l'ambiance en cours.
 fn look(app: &App) -> Value {
     let on = app.scene.lock().unwrap().clone();
-    json!(app.studio().lights.scenes.iter().find(|s| s.id == on).map(|s| s.looks.clone()))
+    let (st, c) = (app.studio(), app.config());
+    let mut l = st.lights.scenes.iter().find(|s| s.id == on).map(|s| s.looks.clone());
+    if let (Some(l), Some(s)) = (&mut l, c.current().filter(|_| st.lights.kind == "node")) {
+        for x in l.iter_mut() {
+            x.level = s.levels.get(&x.fixture).copied().unwrap_or(x.level);
+        }
+        // Un projecteur que l'ambiance laisse éteint peut avoir été allumé à la main.
+        for (id, n) in s.levels.iter().filter(|(_, n)| **n > 0) {
+            if !l.iter().any(|x| x.fixture == *id) {
+                l.push(crate::rig::Look { fixture: id.clone(), level: *n, white: 4300, ..Default::default() });
+            }
+        }
+    }
+    json!(l)
 }
 
 /// La régie diffuse aussi : une sortie réseau choisie, c'est en direct.

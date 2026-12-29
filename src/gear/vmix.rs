@@ -74,6 +74,7 @@ fn say(o: &Order, l: &[Slot]) -> Vec<String> {
         Order::Record { iso: true, .. } => vec!["FUNCTION StartRecording".into(), "FUNCTION StartMultiCorder".into()],
         Order::Record { .. } => vec!["FUNCTION StartRecording".into()],
         Order::Stop => vec!["FUNCTION StopRecording".into(), "FUNCTION StopMultiCorder".into()],
+        Order::Aux(..) | Order::Play { .. } => vec![],
         Order::Setup(f) if f.is_empty() => vec![],
         Order::Setup(f) => vec![format!("FUNCTION OpenPreset Value={}", quote(f))],
     }

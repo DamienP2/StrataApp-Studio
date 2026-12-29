@@ -82,6 +82,8 @@ doc! {
         password: String,
         /// Ce qu'il reçoit : `pgm`, `clean`, une caméra ; `iso` : le mélangeur et toutes ses entrées.
         records: String,
+        /// La sortie AUX de l'ATEM qui l'alimente (0 : son câble ne change pas).
+        aux: u8,
     }
     Store {
         server: String,
