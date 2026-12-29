@@ -10,7 +10,7 @@ import { act } from './begin';
 import { inputs, sign, useElements } from './dress';
 import { START, title } from './flow';
 import { giveCam, lampAt } from './image';
-import { ask, Asking, Band, C, called, cameras, cx, decksFor, first, flipDeck, flowName, flows, goesTo, holder, Img, Meter, mics, micKey, send, use, useShow, type Ctx } from './kit';
+import { ask, Asking, Band, C, called, cameras, cx, decksFor, first, flipDeck, flowName, flows, goesTo, holder, Img, Meter, mics, micKey, send, use, useShow, type Ctx, lampName } from './kit';
 import { Clips, Graphics, live, Moments, Over, Prompt, roll } from './shoot';
 import { useStudio } from './studio';
 
@@ -21,10 +21,10 @@ const Sel = ({ l, v, on, t, off }: { l: [string, string][]; v: string; on: (v: s
 
 export function Regie() {
   const x = useStudio(true);
-  const { me, w, up, base } = x;
+  const { me, w, up, why, base } = x;
   const [tab, setTab] = useState(0);
   useEffect(() => void (base && (document.title = `${base.place}, régie`)), [base?.place]);
-  if (!w || !me || !base) return <div className="app"><p className="wait1">{up ? '' : 'Studio ne répond pas'}</p></div>;
+  if (!w || !me || !base) return <div className="app"><p className="wait1">{up ? '' : why}</p></div>;
   const ctx: Ctx = { ...base, f: START, set: () => {}, say: () => {}, go: () => {}, next: () => {} };
   const s = w.show;
   const { mode } = w.power;
@@ -91,7 +91,7 @@ function Style() {
     {(w.guests.list.length > 0) && <><h4>À distance</h4>{w.guests.list.map((g) => <Row key={g.id} i={<Phone />} t={g.name} s={g.person ? 'Dans l’émission' : 'En attente'}><button type="button" className="sb" disabled={!airs || !can('studio.guests')} onClick={() => void send('POST', `/api/guests/${g.id}`, { in: !g.person })}>{g.person ? <LogOut /> : <LogIn />}{g.person ? 'Faire sortir' : 'Faire entrer'}</button></Row>)}</>}
     <h4>Caméras</h4>{cameras(w).map((c) => <Row key={c.id} t={called(w, c.id)}><Seg l={[['yes', 'Normal'], ['rare', 'Rarement'], ['no', 'Jamais']]} v={how(c.id)} off={!people} on={(v) => give(c.id, v)} /></Row>)}
     {more.length > 0 && <><h4>Autres sources</h4>{more.map((i) => { const on = w.insert.source === i.id && !!w.insert.doc; return <Row key={i.id} i={<Monitor />} t={called(w, i.id)} s={i.ok ? undefined : 'Sans image'}><Sel t="Comment la montrer" v={s.sources[i.id] ?? ''} l={[['', 'Pas dans l’émission'], ['full', 'En grand'], ['side', 'À côté']]} on={(v) => { const { [i.id]: _, ...rest } = s.sources; void put({ sources: v ? { ...rest, [i.id]: v as How } : rest }); }} />{s.sources[i.id] && <button type="button" className="sb" disabled={!airs || !can('studio.computer') || (!on && !i.ok)} onClick={() => void send('POST', '/api/source', { id: i.id, how: on ? '' : s.sources[i.id] })}>{on ? 'Retirer' : 'Montrer'}</button>}</Row>; })}</>}
-    {w.lights && w.lights.scenes.length > 0 && <><h4>Lumière</h4><Row i={<Lightbulb />} t="Ambiance" s={w.lights.error || undefined}><Sel t="Ambiance" off={!can('studio.lights')} v={s.lights || w.lights.on} l={w.lights.scenes.map((x) => [x.id, x.name])} on={(v) => void put({ lights: v, levels: {} })} /></Row>{w.lights.each && placedLamps(w.set).map((l, i) => { const v = lampAt(s, look, l.id); return <Row key={l.id} t={w.set.lights.fixtures[i]?.model || `Projecteur ${i + 1}`}><Fader v={v} off={!can('studio.lights')} on={(n) => void put({ levels: { ...s.levels, [l.id]: n } })} /></Row>; })}</>}</>;
+    {w.lights && w.lights.scenes.length > 0 && <><h4>Lumière</h4><Row i={<Lightbulb />} t="Ambiance" s={w.lights.error || undefined}><Sel t="Ambiance" off={!can('studio.lights')} v={s.lights || w.lights.on} l={w.lights.scenes.map((x) => [x.id, x.name])} on={(v) => void put({ lights: v, levels: {} })} /></Row>{w.lights.each && placedLamps(w.set).map((l, i) => { const v = lampAt(s, look, l.id); return <Row key={l.id} t={lampName(w, i)}><Fader v={v} off={!can('studio.lights')} on={(n) => void put({ levels: { ...s.levels, [l.id]: n } })} /></Row>; })}</>}</>;
 }
 function Fader({ v, on, off }: { v: number; on: (n: number) => void; off?: boolean }) {
   const [mine, set] = useState<number>();
@@ -108,7 +108,7 @@ function Doc() {
   const cams = cameras(w).map((c): [string, string] => [c.id, called(w, c.id)]);
   const ears = can('studio.listen') && w.ears !== false;
   const mic = (p: Person, key: string) => { const m = mics(w).find((x) => x.key === key); const had = s.people.find((x) => x !== p && !x.remote && micKey(x) === key); if (m) void put({ people: s.people.map((x) => (x === p ? { ...x, mic: m.mic, channel: m.channel } : x === had ? { ...x, mic: p.mic, channel: p.channel } : x)) }); };
-  return <>{s.people.map((p, i) => <Row key={p.id} t={first(p, i) === p.name ? p.name : p.name.startsWith('Place ') ? first(p, i) : p.name} s={[p.host && 'Anime', p.remote ? 'À distance' : 'Sur place', p.role].filter(Boolean).join(', ')}>{ears && p.mic && <button type="button" className="sb sq1" title="Écouter" aria-label={`Écouter ${p.name}`} aria-pressed={solo === p.mic} onClick={() => listen(solo === p.mic ? null : p.mic)}>{solo === p.mic ? <Volume2 /> : <VolumeX />}</button>}{!p.remote && <><Sel t="Caméra" off={!ok} l={cams} v={p.cam} on={(c) => void put(giveCam(s, p, c))} /><Sel t="Micro" off={!ok} l={mics(w).map((m) => [m.key, m.name])} v={micKey(p)} on={(k) => mic(p, k)} /></>}</Row>)}
+  return <>{s.people.map((p, i) => <Row key={p.id} c="pp" t={first(p, i) === p.name ? p.name : p.name.startsWith('Place ') ? first(p, i) : p.name} s={[p.role || (p.host && 'Anime'), p.remote && 'À distance'].filter(Boolean).join(', ')}>{ears && p.mic && <button type="button" className="sb sq1" title="Écouter" aria-label={`Écouter ${p.name}`} aria-pressed={solo === p.mic} onClick={() => listen(solo === p.mic ? null : p.mic)}>{solo === p.mic ? <Volume2 /> : <VolumeX />}</button>}{!p.remote && <><Sel t="Caméra" off={!ok} l={cams} v={p.cam} on={(c) => void put(giveCam(s, p, c))} /><Sel t="Micro" off={!ok} l={mics(w).map((m) => [m.key, m.name])} v={micKey(p)} on={(k) => mic(p, k)} /></>}</Row>)}
     <h4>Vidéos</h4>{s.jingles.some((j) => j.kind !== 'back') ? <Clips thumb={false} /> : <p className="no">Aucune vidéo.</p>}
     {w.walls.length > 0 && <><h4>Écrans du plateau</h4>{w.walls.map((x) => { const l = s.jingles.filter((j) => j.video && !j.clip); return <Row key={x.id} i={<MonitorPlay />} t={x.name} s={x.on && !x.on.rest ? x.on.name : undefined}><Sel t={x.name} off={!can('studio.jingles')} v={s.screens[x.id] ?? ''} l={[['', 'Fond du studio'], ...l.map((j): [string, string] => [j.id, j.name]), ['black', 'Éteint']]} on={(v) => { const { [x.id]: _, ...rest } = s.screens; void put({ screens: v ? { ...rest, [x.id]: v } : rest }); }} /></Row>; })}</>}
     <h4>Habillage</h4><Row t="Graphics" s={d.on ? (d.hand ? 'Vous l’affichez' : 'L’IA l’affiche') : 'Aucun'}>{d.on && inputs(w).length > 1 && <Sel t="Habillage" v={d.input} l={inputs(w).map((i) => [i.id, called(w, i.id)])} on={(v) => void put({ dress: { ...d, input: v } })} />}<Sw t="Habillage" on={d.on} off={!can('studio.dress') || !inputs(w).length} tap={() => void put({ dress: { ...d, on: !d.on, input: d.input || inputs(w)[0]?.id || '' } })} /></Row>

@@ -5,7 +5,7 @@
 use std::{
     collections::HashMap,
     sync::{
-        atomic::{AtomicBool, AtomicI64, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
         Arc, RwLock,
     },
     time::{Duration, Instant},
@@ -64,6 +64,8 @@ pub struct Feed {
     heard: AtomicI64,
     stop: AtomicBool,
     pub levels: RwLock<Vec<Level>>,
+    /// Ses voies de son, connues sans l'écouter.
+    pub voices: AtomicUsize,
     pub sound: broadcast::Sender<Arc<Vec<i16>>>,
 }
 
@@ -76,6 +78,7 @@ impl Feed {
             late: AtomicI64::new(40),
             used: AtomicI64::new(0),
             heard: AtomicI64::new(0),
+            voices: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
             levels: RwLock::default(),
             sound: broadcast::channel(64).0,

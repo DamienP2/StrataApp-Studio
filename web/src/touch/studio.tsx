@@ -1,6 +1,6 @@
 // Ce que la tablette et la régie partagent : le studio, ce que je peux, et de quoi changer l'émission.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, follow, report, setRoom } from '../api';
+import { api, follow, report, setRoom, whyNot } from '../api';
 import { connect } from '../live';
 import type { Me, Person, Right, Show, State } from '../types';
 import { setClock } from '../util';
@@ -11,6 +11,7 @@ export function useStudio(desk: boolean) {
   const [me, setMe] = useState<Me | null>(null);
   const [w, show] = useState<State | null>(null);
   const [up, setUp] = useState(true);
+  const [why, setWhy] = useState('');
   const cur = useRef<State | null>(null);
   const setW = (s: State) => ((cur.current = s), show(s));
   useEffect(() => {
@@ -22,7 +23,7 @@ export function useStudio(desk: boolean) {
       setMe(m);
       connect();
       off = follow(setW, setUp, desk);
-    }, () => on && (setUp(false), setTimeout(ask, 2500)));
+    }, (e: Error) => on && (setUp(false), setWhy(whyNot(e.message)), setTimeout(ask, 2500)));
     ask();
     return () => ((on = false), off());
   }, []);
@@ -60,5 +61,5 @@ export function useStudio(desk: boolean) {
   const can = (r: Right) => !!me?.rights.includes(r);
   const place = me?.studios.find((s) => s.id === me.studio)?.name ?? 'Studio';
   const base = w && me && ({ w, s: w.show, airs: me.airs, can, place, put: does.put, who: does.who } satisfies Partial<Ctx>);
-  return { me, w, up, can, place, cur, base, ...does };
+  return { me, w, up, why, can, place, cur, base, ...does };
 }

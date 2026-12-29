@@ -36,7 +36,7 @@ function forced(w: State, f: Flow, stop: boolean): string {
 }
 
 export function Control() {
-  const { me, w, up, base, cur, fresh } = useStudio(false);
+  const { me, w, up, why, base, cur, fresh } = useStudio(false);
   const [f, setF] = useState<Flow | null>(null);
   const flow = useRef<Flow>(START);
   const [stop, setStop] = useState(false);
@@ -67,7 +67,7 @@ export function Control() {
     if (!w.roll && f.from && f.show && w.show?.id !== f.show && !['tests', 'confirmer', 'emission', 'nom', 'fichiers', 'fin'].includes(f.at)) set({ ...START });
   }, [w, f]);
 
-  if (!w || !f || !base) return <div className="app"><p className="wait1">{up ? '' : 'Studio ne répond pas'}</p></div>;
+  if (!w || !f || !base) return <div className="app"><p className="wait1">{up ? '' : why}</p></div>;
   const must = forced(w, f, stop);
   // En retouche, toutes les pages existent, même celles qu'une émission connue saute.
   const list = pages(w, f.edit ? { ...f, from: 'new' } : f);
@@ -129,7 +129,7 @@ function Behind({ k, i, sel, pick, lamp, light }: { k: string; i: number; sel: s
   const seats = k === 'places' && s;
   const VIEW: Record<string, Partial<View>> = {
     accueil: { turn: 40, tilt: 24, size: 5, cx: -0.42, cy: 0 }, allumage: { turn: 48, tilt: 27, size: 4.6, cx: 0, cy: -0.05 }, extinction: { turn: 48, tilt: 27, size: 4.6, cx: 0, cy: -0.05 }, confirmer: { turn: 56, tilt: 30, size: 4.4, cx: 0, cy: 0 },
-    places: { turn: 45, tilt: 40, size: 5.3, cx: 0, cy: 0.12 }, ambiance: { turn: 45, tilt: 25, size: 7.3, cx: -0.11, cy: 0.11 }, ecran: { size: 5.6, cx: 0.05, cy: 0.2, tilt: 20, ...face(w, i) },
+    places: { turn: 45, tilt: 40, size: 5.3, cx: 0, cy: 0.12 }, ambiance: { turn: 45, tilt: 25, size: 7.9, cx: -0.02, cy: 0.07 }, ecran: { size: 5.6, cx: 0.05, cy: 0.2, tilt: 20, ...face(w, i) },
   };
   const sit = (n: number) => {
     const p = s?.people.find((x) => x.id === sel);

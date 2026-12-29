@@ -11,6 +11,9 @@ export const setRoom = (id: string) => void (room ||= id);
 /** L'adresse d'une demande, dans ce studio. */
 export const here = (path: string) => (room ? `/s/${room}${path}` : path);
 
+/** Pourquoi la page n'a rien à montrer. */
+export const whyNot = (said: string) => (/does not belong/.test(said) ? 'Ce poste n’est pas rangé dans ce studio' : /there is no studio/.test(said) ? 'Ce studio n’existe plus' : 'Studio ne répond pas');
+
 export async function api<T = unknown>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {

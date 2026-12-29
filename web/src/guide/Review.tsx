@@ -7,7 +7,7 @@ import type { Mark, Take } from '../types';
 import { size } from '../util';
 import { Lines, act, type Line, type Trip } from './Power';
 import './guide.css';
-import { B, Eye, Steps, lasts, mmss, of } from './parts';
+import { B, Eye, lasts, mmss, of } from './parts';
 
 const NAME = (m: Mark) => (m.kind === 'hold' ? 'Image d’attente' : m.question ? 'On reprend la question' : 'On reprend la réponse');
 
@@ -144,7 +144,7 @@ export function Review({ w, can, airs, end, id, onClose }: Trip & { id: string; 
     const show = r.name.replace(/ \d{4}-\d\d-\d\d$/, '');
     const n = good.filter((m) => m.on).length;
     return (
-      <div className="tab done"><Eye id="pgm" ok={w.programme.alive} soft c="bg dim" /><TopBar module="Studio" end={end}><Steps on={4} /></TopBar>
+      <div className="tab done"><Eye id="pgm" ok={w.programme.alive} soft c="bg dim" /><TopBar module="Studio" end={end} />
         <div className="lf"><div><span className="over okk"><Check size={18} strokeWidth={2.4} />Tout est enregistré</span><h2>{show} est {w.store ? 'au montage' : 'prêt'}</h2>
           <p>{mmss(kept)}{n > 0 && `, ${n} extrait${n > 1 ? 's' : ''}`}</p>{w.store && <p className="pth"><Server size={17} />{[w.store.name, ...w.store.dir.split('/').filter(Boolean), show].join(' / ')}</p>}
           <div className="go3">{can('studio.files') && <B c="soft" onClick={() => (location.hash = 'enregistrements')}>Voir les fichiers</B>}{airs && can('studio.power') && w.power.mode === 'on' ? <><B c="soft" onClick={onClose}>Accueil</B><B c="main" onClick={() => (onClose(), act('off'))}><Power size={18} />Éteindre le studio</B></> : <B c="main" onClick={onClose}>Accueil<ArrowRight size={18} /></B>}</div></div>
@@ -153,7 +153,7 @@ export function Review({ w, can, airs, end, id, onClose }: Trip & { id: string; 
   }
   return (
     <div className="tab">
-      <TopBar module="Studio" end={end}><Steps on={4} /></TopBar>
+      <TopBar module="Studio" end={end} />
       <div className="fin">
         <div className="play">{r?.ready && film ? <video ref={video} src={here(`/api/takes/${id}/${film.id}/play`)} preload="auto" playsInline onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onClick={flip} /> : <p className="mute">{r?.ready ? 'Ce format ne se lit pas dans la page' : 'L’enregistrement se ferme…'}</p>}
           {r?.ready && film && <><div className="shade" /><button type="button" className={`pl ${playing ? 'going' : ''}`} aria-label={playing ? 'Pause' : 'Lire'} onClick={flip}>{playing ? <Pause size={24} fill="currentColor" strokeWidth={0} /> : <Play size={24} fill="currentColor" strokeWidth={0} />}</button><div className="tc"><b>{mmss(place)}</b><span>{mmss(kept)}</span></div></>}</div>

@@ -1,8 +1,7 @@
 // Ce que partagent la tablette et l'écran de contrôle : les visages, les images, la voix, le temps.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check } from 'lucide-react';
+import { useEffect, type ReactNode } from 'react';
 import { initials } from '../bits';
-import { heard, meter, useView } from '../live';
+import { useView } from '../live';
 import type { Redo, Tried } from '../types';
 
 export const Av = ({ n, s = 40 }: { n: string; s?: number }) => <span className="av" style={{ width: s, height: s, fontSize: Math.round(s * 0.34) }}>{initials(n)}</span>;
@@ -15,8 +14,6 @@ export function Eye({ id, ok = true, big, soft, c = '' }: { id?: string | null; 
   return <div className={`pic ${soft ? 'soft' : ''} ${c}`}>{id && ok && <canvas ref={ref} />}</div>;
 }
 
-export const STEPS = ['Émission', 'Détails', 'Placement', 'Caméras', 'Test', 'Tournage'];
-export const Steps = ({ on, go, bare }: { on: number; go?: (n: number) => void; bare?: boolean }) => <nav className="steps">{STEPS.map((s, i) => <button key={s} type="button" disabled={!go || i >= on} aria-current={i === on ? 'step' : undefined} className={i === on ? 'on' : i < on && !bare ? 'ok' : ''} onClick={() => go?.(i)}>{i < on && !bare ? <Check size={14} strokeWidth={2.4} /> : <em>{i + 1}</em>}<span>{s}</span></button>)}</nav>;
 
 /** 22:52, ou 1:05:00. */
 export const mmss = (ms: number) => {
@@ -32,44 +29,7 @@ export const lasts = (ms: number) => {
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${String(s % 60).padStart(2, '0')}` : ''}`;
 };
 
-const BARS = 48;
-/** L'échelle d'une voix, celle que juge l'essai : bonne de 18 à 36. */
-export function Level({ id, good }: { id: string; good: boolean }) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const key = `~${id}`;
-    const stop = meter(key);
-    let f = 0;
-    let had = -1;
-    const draw = (t: number) => {
-      const n = Math.round(Math.max(0, Math.min(1, ((heard(key, t)?.[0] ?? -120) + 60) / 64)) * BARS);
-      if (n !== had && box.current) [...box.current.children].forEach((e, i) => e.classList.toggle('on', i < n));
-      had = n;
-      f = requestAnimationFrame(draw);
-    };
-    f = requestAnimationFrame(draw);
-    return () => (cancelAnimationFrame(f), stop());
-  }, [id]);
-  return <div className={`level ${good ? 'good' : ''}`}><div ref={box}>{Array.from({ length: BARS }, (_, i) => <i key={i} className={i >= 18 && i < 36 ? 'mid' : ''} />)}</div><p><span>Trop bas</span><span>Bon</span><span>Trop fort</span></p></div>;
-}
 
-/** Cinq barres qui suivent une voix. */
-export function Voice({ id }: { id: string }) {
-  const box = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const key = `~${id}`;
-    const stop = meter(key);
-    let f = 0;
-    const draw = (t: number) => {
-      const v = Math.max(0, Math.min(1, ((heard(key, t)?.[0] ?? -120) + 52) / 40));
-      [...(box.current?.children ?? [])].forEach((e, i) => ((e as HTMLElement).style.height = `${3 + v * (11 + 12 * Math.abs(Math.sin(t / 110 + i * 1.7)))}px`));
-      f = requestAnimationFrame(draw);
-    };
-    f = requestAnimationFrame(draw);
-    return () => (cancelAnimationFrame(f), stop());
-  }, [id]);
-  return <span className="vo" ref={box}>{Array.from({ length: 5 }, (_, i) => <i key={i} />)}</span>;
-}
 
 /** Ce que l'essai demande : la consigne en couleur, puis ce qu'il faut dire. */
 export const asks = (n: string, state: Tried | undefined, other: string): [string, string] => {
@@ -89,17 +49,6 @@ export const of = (n: string) => (/^[aeiouyhàâéèêëîïôöùûü]/i.test(n
 /** Ce qu'on reprend : la question mot pour mot si Studio l'a comprise. */
 export const again = (r: Redo): [string, string] => [r.question ? 'On reprend à la question' : 'On reprend la réponse', r.text || (r.question ? 'Reprenez à la dernière question' : 'Reprenez la dernière réponse')];
 
-/** Une page assez large pour un panneau à côté du plateau. */
-export function useWide() {
-  const m = matchMedia('(min-width: 821px)');
-  const [on, set] = useState(m.matches);
-  useEffect(() => {
-    const f = () => set(m.matches);
-    m.addEventListener('change', f);
-    return () => m.removeEventListener('change', f);
-  }, []);
-  return on;
-}
 
 /** L'écran ne s'éteint pas. */
 export function useAwake() {

@@ -2,12 +2,13 @@
 //! les micros toutes les 20 ms, la réalisation dix fois par seconde.
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    sync::atomic::Ordering,
     sync::Arc,
     time::Duration,
 };
 
 use serde::Serialize;
-use strata_mxl::Follow;
+use strata_mxl::{Follow, Mxl};
 
 use crate::{
     director::{Director, Pace, Set, Shot, Who},
@@ -125,6 +126,34 @@ fn mics(s: &Show) -> Vec<Mic> {
     l
 }
 
+/// Les entrées qui répondent : une image de moins de 700 ms ; pour un micro, un son qui s'écrit.
+fn signals(app: &App, c: &Config, mxl: &Mxl, eyes: &mut HashMap<String, (String, Follow)>) -> HashSet<String> {
+    let mut signal = HashSet::new();
+    for i in &c.inputs {
+        let Some(feed) = app.feeds.get(&i.id) else { continue };
+        if !feed.source.audio.is_empty() && feed.voices.load(Ordering::Relaxed) == 0 {
+            let of = |f: &String| flow_uuid(f).filter(|id| mxl.is_active(*id)).and_then(|id| mxl.audio_reader(id).ok());
+            feed.voices.store(feed.source.audio.iter().filter_map(of).map(|r| r.channels).sum(), Ordering::Relaxed);
+        }
+        let ok = match &feed.source.video {
+            Some(f) => {
+                let Some(id) = flow_uuid(f) else { continue };
+                let (_, e) = eyes.entry(i.id.clone()).or_insert_with(|| (f.clone(), Follow::new(id)));
+                e.reader(mxl).and_then(|r| {
+                    let (rate, head) = (r.grain_rate(), r.head()?);
+                    let t = head as u128 * rate.1 as u128 * 1_000_000_000 / rate.0.max(1) as u128;
+                    Some((mxl.now_ns() as u128).saturating_sub(t) < 700_000_000)
+                }) == Some(true)
+            }
+            None => feed.source.audio.iter().filter_map(|f| flow_uuid(f)).any(|id| mxl.is_active(id)),
+        };
+        if ok {
+            signal.insert(i.id.clone());
+        }
+    }
+    signal
+}
+
 /// Le plateau tel que la réalisation le voit : une voix par micro.
 fn set(c: &Config, st: &Studio, s: &Show, mics: &[Mic], signal: &HashSet<String>, video: impl Fn(&str) -> bool) -> Set {
     let of = |id: &String| s.people.iter().find(|p| p.id == *id);
@@ -169,7 +198,9 @@ pub fn run(app: &Arc<App>) {
             continue;
         };
         let Some(s) = c.current() else {
-            *app.air.lock().unwrap() = Air::default();
+            // Sans émission, on essaie quand même le matériel.
+            let signal = signals(app, &c, &mxl, &mut eyes);
+            *app.air.lock().unwrap() = Air { signal, ..Air::default() };
             std::thread::sleep(Duration::from_millis(200));
             continue;
         };
@@ -237,20 +268,7 @@ pub fn run(app: &Arc<App>) {
         // Les caméras qui ont une image, de moins de 700 ms.
         let has = |id: &str| app.feeds.get(id).is_some_and(|f| f.source.video.is_some());
         eyes.retain(|id, (f, _)| app.feeds.get(id).is_some_and(|x| x.source.video.as_ref() == Some(f)));
-        let mut signal = HashSet::new();
-        for i in &c.inputs {
-            let Some(f) = app.feeds.get(&i.id).and_then(|f| f.source.video.clone()) else { continue };
-            let Some(id) = flow_uuid(&f) else { continue };
-            let (_, e) = eyes.entry(i.id.clone()).or_insert_with(|| (f, Follow::new(id)));
-            let fresh = e.reader(&mxl).and_then(|r| {
-                let (rate, head) = (r.grain_rate(), r.head()?);
-                let t = head as u128 * rate.1 as u128 * 1_000_000_000 / rate.0.max(1) as u128;
-                Some((mxl.now_ns() as u128).saturating_sub(t) < 700_000_000)
-            });
-            if fresh == Some(true) {
-                signal.insert(i.id.clone());
-            }
-        }
+        let signal = signals(app, &c, &mxl, &mut eyes);
         step(app, (&mut d, &mut held), s, &mics, &set(&c, &app.studio(), s, &mics, &signal, has), &speaking, signal);
     }
 }

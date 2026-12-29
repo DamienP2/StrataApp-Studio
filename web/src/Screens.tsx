@@ -4,6 +4,7 @@ import './touch/touch.css';
 import { useEffect, useRef, useState } from 'react';
 import type { LookDoc, StudioSet } from './plateau/set';
 import { Room, emptySits, type Sit } from './Room';
+import { whyNot } from './api';
 import { connect } from './live';
 import type { Power, Redo, State, Tried, Wall } from './types';
 import { hm, now, setClock, useNow } from './util';
@@ -66,7 +67,7 @@ function Reader({ text, p }: { text: string; p: State['prompt'] }) {
 function Face({ s, code, only }: { s: Seen; code: string; only: boolean }) {
   const t = useNow();
   const text = s.script?.trim();
-  if (only) return <div className="ret">{text && s.prompt ? <Reader text={text} p={s.prompt} /> : <div className="idle"><div><p>{s.studio}</p><h1>Prompteur</h1></div></div>}</div>;
+  if (only) return <div className="ret only">{text && s.prompt ? <Reader text={text} p={s.prompt} /> : <div className="idle"><div><p>{s.studio}</p><h1>Prompteur</h1></div></div>}</div>;
   if (s.count && !(s.roll && s.count.at <= t)) {
     const n = Math.max(1, Math.ceil((s.count.at - t) / 1000));
     return <div className="ret cd1"><Eye id="pgm" soft /><b key={n}>{n}</b><p>Silence sur le plateau</p></div>;
@@ -79,8 +80,8 @@ function Face({ s, code, only }: { s: Seen; code: string; only: boolean }) {
     const long = (s.when?.minutes ?? 0) * 60000;
     const run = t - s.roll.at;
     const left = long - run;
-    const time = <div className="tl2"><span><i className={s.hold ? 'wt1' : ''} />{s.hold ? 'Pause' : s.roll.live ? 'En direct' : 'Enregistrement'}</span><b className={long && left < 120_000 ? 'hot' : ''}>{mmss(long ? Math.abs(left) : run)}</b>{long > 0 && <small>{left < 0 ? 'de dépassement' : 'restantes'}</small>}</div>;
-    if (s.hold) return <div className="ret say1"><Eye id="pgm" soft /><div><h1>Pause</h1></div>{time}</div>;
+    const time = <div className="tl2"><span><i />{s.roll.live ? 'En direct' : 'Enregistrement'}</span><b className={long && left < 120_000 ? 'hot' : ''}>{mmss(long ? Math.abs(left) : run)}</b>{long > 0 && <small>{left < 0 ? 'de dépassement' : 'restantes'}</small>}</div>;
+    if (s.hold) return <div className="ret say1"><Eye id="pgm" soft /><div><h1>Pause</h1><p>On reprend dans un instant</p></div></div>;
     if (text && s.prompt?.show) return <div className="ret"><Reader text={text} p={s.prompt} /><div className="pip"><Eye id="pgm" /></div>{time}</div>;
     return <div className="ret"><div className="full"><Eye id="pgm" big /></div>{time}</div>;
   }
@@ -122,7 +123,7 @@ export function Screen({ code, room }: { code?: string; room?: string }) {
         try {
           const r = await fetch(`/s/~${room}/api/me`, { signal: AbortSignal.timeout(4000) });
           if (r.ok) d = ((await r.json()) as { door: string }).door;
-          setWhy(r.ok ? '' : r.status === 404 ? 'Ce studio n’existe plus' : 'Studio ne répond pas');
+          setWhy(r.ok ? '' : whyNot(await r.text()));
         } catch {
           setWhy('Studio ne répond pas');
         }

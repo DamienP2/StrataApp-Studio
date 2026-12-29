@@ -36,7 +36,7 @@ export const cx = (...l: (string | false | undefined | null)[]) => l.filter(Bool
 export function Page({ t, s, next = 'Continuer', on, off, none, c = '', children }: { t?: ReactNode; s?: ReactNode; next?: ReactNode; on?: () => void; off?: boolean; none?: boolean; c?: string; children?: ReactNode }) {
   const x = use();
   return <><main className={cx('pg', c)}>{t && <header><h1>{t}</h1>{s && <p>{s}</p>}</header>}{children}</main>
-    <footer className="ft">{x.back ? <button type="button" className="rd" aria-label="Retour" onClick={x.back}><ArrowLeft /></button> : <i />}{!none && <button type="button" className="go" disabled={off} onClick={on ?? x.next}>{x.f.edit ? 'Valider' : next}{x.f.edit ? <Check /> : <ArrowRight />}</button>}</footer></>;
+    {(x.back || !none) && <footer className="ft">{x.back ? <button type="button" className="rd" aria-label="Retour" onClick={x.back}><ArrowLeft /></button> : <i />}{!none && <button type="button" className="go" disabled={off} onClick={on ?? x.next}>{x.f.edit ? 'Valider' : next}{x.f.edit ? <Check /> : <ArrowRight />}</button>}</footer>}</>;
 }
 export const Tile = ({ on, c, s, tap, off, children }: { on?: boolean; c?: string; s?: CSSProperties; tap?: () => void; off?: boolean; children: ReactNode }) => <button type="button" className={cx('tl', on && 'on', c)} aria-pressed={!!on} disabled={off} style={s} onClick={tap}>{children}<span className="ck"><Check strokeWidth={3} /></span></button>;
 
@@ -46,6 +46,8 @@ export function Pick<T>({ l, v, on }: { l: { v: T; t: string; s?: string; i: Rea
   return <div className="duo">{l.map((o) => <Tile key={o.t} off={o.off} on={hit === undefined ? v === o.v : hit === o.v} tap={() => { if (hit !== undefined) return; setHit(() => o.v); setTimeout(() => (on(o.v), setHit(undefined)), 300); }}><span className="ic">{o.i}</span><b>{o.t}</b>{o.s && <small>{o.s}</small>}</Tile>)}</div>;
 }
 
+/** Le nom d'un projecteur, sans son mode. */
+export const lampName = (w: State, i: number) => w.set.lights.fixtures[i]?.model?.replace(/\s*\(.*\)/, '').split(' / ')[0] || `Projecteur ${i + 1}`;
 export const unnamed = (n: string) => /^Place \d+$/.test(n);
 export const first = (p: Person | undefined, i = 0) => (!p || unnamed(p.name) ? `Personne ${i + 1}` : p.name.trim().split(/\s+/)[0]);
 export const Av = ({ n, i, c }: { n: string; i: number; c?: string }) => <span className={cx('av', c)}>{unnamed(n) || !n ? i + 1 : initials(n)}</span>;
@@ -164,6 +166,8 @@ export const holder = (s: Show, cam: string) => s.people.find((p) => p.cam === c
 /** Un micro, ou une voie d'une console. */
 export interface MicChoice { key: string; mic: string; channel: number; name: string }
 export const mics = (w: State): MicChoice[] => w.inputs.filter((i) => i.audio && ['camera', 'source'].includes(i.kind)).sort((a: Input, b: Input) => +a.video - +b.video).flatMap((i) => (i.channels > 2 ? Array.from({ length: Math.min(16, i.channels) }, (_, k) => ({ key: `${i.id} ${k + 1}`, mic: i.id, channel: k + 1, name: `${short(w, i)}, voie ${k + 1}` })) : [{ key: `${i.id} 0`, mic: i.id, channel: 0, name: short(w, i) }]));
+/** Les micros proposés : le son des caméras seulement s'il n'y a rien d'autre, ou s'il sert déjà. */
+export const own = (w: State, s: Show): MicChoice[] => { const l = mics(w); const real = l.filter((m) => !w.inputs.find((i) => i.id === m.mic)?.video); return real.length ? l.filter((m) => real.includes(m) || s.people.some((p) => micKey(p) === m.key)) : l; };
 export const micKey = (p: Person) => `${p.mic} ${p.channel}`;
 export const HERE = 'strata';
 /** Les flux qui s'enregistrent, et où chacun peut aller. */

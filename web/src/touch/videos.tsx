@@ -84,7 +84,7 @@ export function Where({ i }: { i: number }) {
   const wide = wides(w, s)[0]?.id ?? p?.cam;
   const alone = j.player.startsWith('air:');
   const L: [string, string, ReactNode, boolean][] = [['', 'Plein écran', <Thumb key="a" j={j} />, false], ...(j.video ? [['side', 'À côté de l’invité', <span key="b" className="ml"><span><Img id={p?.cam} /></span><Thumb j={j} /></span>, alone] as [string, string, ReactNode, boolean], ...w.walls.map((x) => [`wall:${x.id}`, `Sur ${x.name}`, <span key={x.id} className="wl"><Img id={wide} /><i><Thumb j={j} /></i></span>, alone] as [string, string, ReactNode, boolean])] : [])];
-  return <Page t="Où la montrer ?" s={<Hd j={j} />} none c="mid"><div className="wh">{L.map(([k, t, n, off]) => <Tile key={k} on={j.place === k} off={off} tap={() => void set1({ place: k, ...(k ? { player: '' } : {}) }).then((ok) => ok && next())}><span className="im">{n}</span><b>{t}</b>{off && <small>Strata Air ne passe qu’en plein écran</small>}</Tile>)}</div></Page>;
+  return <Page t="Où la montrer ?" s={<Hd j={j} />} none c="mid"><div className={cx('wh', L.length > 3 && 'q4')}>{L.map(([k, t, n, off]) => <Tile key={k} on={j.place === k} off={off} tap={() => void set1({ place: k, ...(k ? { player: '' } : {}) }).then((ok) => ok && next())}><span className="im">{n}</span><b>{t}</b>{off && <small>Strata Air ne passe qu’en plein écran</small>}</Tile>)}</div></Page>;
 }
 export function Sound({ i }: { i: number }) {
   const { j, set1 } = useClip(i);

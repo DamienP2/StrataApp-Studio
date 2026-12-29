@@ -8,7 +8,7 @@ import { useView } from '../live';
 import { placedLamps } from '../plateau/set';
 import type { Plan, State } from '../types';
 import { hm, now, useNow } from '../util';
-import { Av, called, cameras, cx, first, Img, local, mics, Page, Pick, send, Tile, unnamed, use, useShow, Wave } from './kit';
+import { Av, called, cameras, cx, first, Img, local, mics, Page, Pick, send, Tile, unnamed, use, useShow, Wave, lampName } from './kit';
 
 const act = (what: 'on' | 'again' | 'skip' | 'off' | 'stay') => void send('POST', '/api/power', { what });
 export { act };
@@ -48,7 +48,7 @@ function gear(w: State): Look[] {
   if (w.lights) {
     const lamps = w.set.lights.fixtures;
     const on = w.looks[w.lights.on] ?? [];
-    const names = placedLamps(w.set).map((p, i) => ({ id: p.id, name: lamps[i]?.model || `Projecteur ${i + 1}`, v: (on.find((x) => x.fixture === p.id)?.level ?? 0) / 100 })).slice(0, 9);
+    const names = placedLamps(w.set).map((p, i) => ({ id: p.id, name: lampName(w, i), v: (on.find((x) => x.fixture === p.id)?.level ?? 0) / 100 })).slice(0, 9);
     l.push({ k: 'lights', name: 'Lumières', ok: !w.lights.error, says: w.lights.error ? 'Pas de réponse' : lamps.length ? count(lamps.length, 'projecteur') : 'Reliées', view: names.length ? <div className="ilt" style={{ gridTemplateColumns: `repeat(${names.length}, 1fr)` }}>{names.map((x, i) => <div key={x.id} style={{ '--d': `${i * 0.13}s`, '--v': x.v } as never}><span><i /></span><b>{x.name}</b></div>)}</div> : <p className="emp">Ambiances de la console</p> });
   }
   if (cams.length) {
@@ -231,7 +231,20 @@ export function Link({ i }: { i: number }) {
     setBusy(true);
     void send('POST', `/api/shows/${s.id}/invites/${p.id}/mail`, { email: mail.trim() }).then((ok) => (setBusy(false), ok && say(key, true)));
   };
-  const copy = () => void navigator.clipboard.writeText(link).then(() => setCp(true), () => report(new Error('Lien à copier à la main')));
+  const copy = () => {
+    // Sans https, la page n'a pas le presse-papiers : on passe par une sélection.
+    const old = () => {
+      const a = Object.assign(document.createElement('textarea'), { value: link });
+      document.body.append(a);
+      a.select();
+      const ok = document.execCommand('copy');
+      a.remove();
+      if (ok) setCp(true);
+      else report(new Error('Lien à copier à la main'));
+    };
+    if (navigator.clipboard) void navigator.clipboard.writeText(link).then(() => setCp(true), old);
+    else old();
+  };
   return <Page t={`Inviter ${first(p, i)}`} s="Le lien ouvre son image et son micro, rien à installer." next={sent || cp ? 'Continuer' : 'Plus tard'} c="ask"><div className="inp row"><Mail /><input type="email" inputMode="email" value={mail} placeholder="Adresse mail" aria-label="Adresse mail" onChange={(e) => (setMail(e.target.value), sent && say(key, false))} /><button type="button" className="go" disabled={!/.+@.+\..+/.test(mail) || busy} onClick={go}>{sent ? <>Envoyé<Check /></> : <>Envoyer<Send /></>}</button></div><button type="button" className={cx('cpy', cp && 'on')} disabled={!link} onClick={copy}><span>{link.replace(/^https?:\/\//, '')}</span>{cp ? <>Copié<Check /></> : <>Copier le lien<Copy /></>}</button></Page>;
 }
 /** Le plateau est derrière : on choisit quelqu'un, puis sa place. */

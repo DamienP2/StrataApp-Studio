@@ -62,9 +62,12 @@ fn fields(t: &Value) -> Option<(String, Option<String>)> {
         .collect();
     let any = |words: &[&str]| l.iter().find(|(_, n)| words.iter().any(|w| n.contains(w))).map(|x| x.0);
     let role = any(&["fonction", "role", "rôle", "title", "titre", "sub", "ligne 2", "line2"]);
-    let name = any(&["name", "nom"])
-        .filter(|n| Some(*n) != role)
-        .or_else(|| l.iter().map(|x| x.0).find(|n| Some(*n) != role))?;
+    let named = any(&["name", "nom"]).filter(|n| Some(*n) != role);
+    // Plusieurs textes sans nom ni fonction (un score, un sondage) : il s'affiche tel quel.
+    if named.is_none() && role.is_none() && l.len() > 2 {
+        return None;
+    }
+    let name = named.or_else(|| l.iter().map(|x| x.0).find(|n| Some(*n) != role))?;
     let role = role.or_else(|| l.iter().map(|x| x.0).find(|n| *n != name));
     Some((name.into(), role.map(str::to_string)))
 }
@@ -263,5 +266,7 @@ mod tests {
         assert_eq!(is(t(&[("title", "Titre", "text"), ("nom", "Nom", "text")])), two("nom", "title"));
         assert_eq!(is(t(&[("l1", "Ligne 1", "text"), ("l2", "Autre", "text")])), two("l1", "l2"));
         assert_eq!(is(t(&[("logo", "Logo", "image")])), None);
+        let score = [("home", "Équipe 1", "text"), ("away", "Équipe 2", "text"), ("goals", "Buts", "text")];
+        assert_eq!(is(t(&score)), None);
     }
 }

@@ -122,7 +122,7 @@ fn view(app: &App) -> Value {
             let (video, audio) = f.as_ref().map_or((false, false), |f| (f.source.video.is_some(), !f.source.audio.is_empty()));
             json!({ "id": i.id, "name": i.name, "video": video, "audio": audio, "ok": a.signal.contains(&i.id), "moves": app.heads.online(&i.id), "kind": c.kind(&st, i),
                 "follows": app.accounts.follows(&i.id), "follow": app.accounts.following(&i.id).said,
-                "channels": f.map_or(0, |f| f.levels.read().unwrap().len()), "app": i.source.split('/').nth(1).filter(|_| i.source.starts_with("plugin/")) })
+                "channels": f.map_or(0, |f| f.levels.read().unwrap().len().max(f.voices.load(Ordering::Relaxed))), "app": i.source.split('/').nth(1).filter(|_| i.source.starts_with("plugin/")) })
         })
         .collect();
     let show = c.current();

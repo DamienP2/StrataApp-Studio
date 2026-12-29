@@ -5,7 +5,7 @@ import { api, report } from '../api';
 import { placedLamps } from '../plateau/set';
 import type { LookDoc } from '../plateau/set';
 import type { Person, Show, Size } from '../types';
-import { Band, called, cameras, cx, first, holder, Img, Meter, micKey, mics, Page, send, use, useShow, useTry, Wave } from './kit';
+import { Band, called, cameras, cx, first, holder, Img, Meter, micKey, Page, send, use, useShow, useTry, Wave, lampName, own } from './kit';
 
 /* — La lumière — */
 /** Le niveau d'un projecteur : celui de l'émission, sinon celui de l'ambiance (de 0 à 100). */
@@ -43,7 +43,7 @@ export function Mood({ lamp }: { lamp: string }) {
   const { w, can } = useShow();
   const i = placedLamps(w.set).findIndex((l) => l.id === lamp);
   const each = !!w.lights?.each && i >= 0 && can('studio.lights');
-  return <Page t="Quelle lumière ?" s={each ? 'Choisissez une ambiance, touchez un projecteur pour le régler.' : 'Choisissez une ambiance.'} c="mood thru">{each && <Dim lamp={lamp} name={w.set.lights.fixtures[i]?.model || `Projecteur ${i + 1}`} />}<Moods /></Page>;
+  return <Page t="Quelle lumière ?" s={each ? 'Touchez un projecteur pour le régler.' : undefined} c="mood thru">{each && <Dim lamp={lamp} name={lampName(w, i)} />}<Moods /></Page>;
 }
 
 /* — La caméra — */
@@ -118,7 +118,7 @@ export function MicOf({ i }: { i: number }) {
     void put({ people: s.people.map((x) => (x === p ? { ...x, mic, channel } : x === had ? { ...x, mic: p.mic, channel: p.channel } : x)), free: s.free.map((f) => (f.mic === mic && f.channel === channel ? { ...f, mic: '', channel: 0 } : f)) });
   };
   return <Page t={ok ? `On entend bien ${n}` : `${n}, dites quelques mots`} c="mic mid"><div className={cx('ear', ok && 'ok')}><Wave id={`~${p.id}`} say={setDb} /><span className={!ok && t && t.state !== 'wait' ? 'warn' : ''}>{ok ? <><Check />Niveau bon</> : o ? `C’est le micro de ${first(o, s.people.indexOf(o))}` : (t && SAYS[t.state]) || (p.mic ? 'À l’écoute' : 'Aucun micro choisi')}</span><b>{db <= -60 ? '−60' : `−${Math.abs(Math.round(db))}`}<small>dB</small></b></div>
-    <div className="sug">{mics(w).map((m) => { const x = s.people.find((y) => y !== p && !y.remote && micKey(y) === m.key); return <button key={m.key} type="button" className={micKey(p) === m.key ? 'on' : ''} onClick={() => take(m.mic, m.channel)}>{m.name}{x && <small>{first(x, s.people.indexOf(x))}</small>}</button>; })}</div></Page>;
+    <div className="sug">{own(w, s).map((m) => { const x = s.people.find((y) => y !== p && !y.remote && micKey(y) === m.key); return <button key={m.key} type="button" className={micKey(p) === m.key ? 'on' : ''} onClick={() => take(m.mic, m.channel)}>{m.name}{x && <small>{first(x, s.people.indexOf(x))}</small>}</button>; })}</div></Page>;
 }
 
 /* — À distance — */

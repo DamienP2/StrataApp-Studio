@@ -1,7 +1,7 @@
 // Les médias : leurs genres, où on les prend (l'émission, le MAM, un serveur), et où on les envoie : l'antenne ou un
 // écran du plateau.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, Database, Film, Folder, ImageIcon, MicOff, Music, Play, Repeat, Search, Server, Square, Volume1, VolumeX, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ChevronLeft, Database, Film, Folder, ImageIcon, MicOff, Music, Repeat, Search, Server, Volume1, X } from 'lucide-react';
 import { api, here, report, said } from './api';
 import type { Jingle, Kind, Right, Show, State } from './types';
 import { short2 } from './bits';
@@ -111,57 +111,3 @@ export function useBeat(on: boolean) {
   }, [on]);
 }
 
-/** Le panneau du tournage : à quoi, puis quoi, puis comment. */
-export function MediaPanel({ w, s, can, airs, to, setTo, close }: { w: State; s: Show; can: (r: Right) => boolean; airs: boolean; to: string; setTo: (k: string) => void; close: () => void }) {
-  const [on, setOn] = useState<Item | null>(() => { const j = s.jingles.find((x) => x.kind !== 'back' && (to === 'air' || x.video)); return j ? itemOf(j) : null; });
-  const [loop, setLoop] = useState(false);
-  const [kind, setKind] = useState<Kind>(on?.kind ?? 'in');
-  const [busy, setBusy] = useState(false);
-  /** Ce qu'on vient de copier : relancé, il ne se copie pas deux fois. */
-  const had = useRef(new Map<string, string>());
-  const pick = (i: Item) => (setOn(i), setKind(i.kind), setLoop(i.kind === 'back'));
-  const run = playing(w, to);
-  useBeat(!!run);
-  const screen = w.walls.find((x) => x.id === to);
-  const may = airs && can(right(to));
-  // Retiré entre-temps.
-  const item = on && (on.from || s.jingles.some((j) => j.id === on.id)) ? on : null;
-  const fits = item && (to === 'air' || item.video);
-  const how = item && KIND[kind];
-  const I = to !== 'air' && !item?.video ? VolumeX : (how?.icon ?? MicOff);
-  const go = async () => {
-    if (!item) return;
-    setBusy(true);
-    try {
-      const key = `${item.id} ${kind}`;
-      const old = had.current.get(key);
-      const id = old && s.jingles.some((j) => j.id === old) ? old : await take(s, item, kind);
-      if (item.from) had.current.set(key, id);
-      await launch(to, id, loop && !item.still);
-      if (item.from) setOn({ ...item, id, from: undefined, kind, thumb: item.video ? here(`/api/media/${id}/thumb`) : null });
-    } catch (e) {
-      report(e);
-    }
-    setBusy(false);
-  };
-  const set = (k: Kind) => (setKind(k), setLoop(k === 'back'));
-  return (
-    <aside className="med">
-      <header>
-        <div className="dst">{[{ id: 'air', name: 'Antenne' }, ...w.walls].map((x) => <button key={x.id} type="button" className={to === x.id ? 'on' : ''} aria-pressed={to === x.id} onClick={() => setTo(x.id)}>{x.id === 'air' && <i />}<span>{x.name}</span></button>)}</div>
-        <button type="button" className="ic" aria-label="Fermer" onClick={close}><X size={18} /></button>
-      </header>
-      <Browse s={s} places={can('studio.jingles') ? ['show', 'mam', 'files'] : ['show']} on={item?.id ?? ''} pick={pick} live={(i) => (run?.id === i.id ? remains(run) : '')} />
-      <footer>
-        <div className="mop">
-          {item?.from && !item.still && item.video ? <div className="lp">{(['in', 'off', 'back'] as Kind[]).map((k) => <button key={k} type="button" className={kind === k ? 'on' : ''} title={KIND[k].does} onClick={() => set(k)}>{KIND[k].name}</button>)}</div> : <span>{how && <><I size={15} />{fits ? how.does : 'Un son seul ne va qu’à l’antenne'}</>}</span>}
-          {item && !item.still && <div className="lp"><button type="button" className={loop ? '' : 'on'} onClick={() => setLoop(false)}>Une fois</button><button type="button" className={loop ? 'on' : ''} onClick={() => setLoop(true)}><Repeat size={14} />En boucle</button></div>}
-        </div>
-        <div className="mgo">
-          <button type="button" className="bt soft" disabled={!may || !run} onClick={() => void launch(to, '', false).catch(report)}>{to === 'air' ? <><Square size={13} fill="currentColor" />Arrêter</> : 'Revenir au fond'}</button>
-          <button type="button" className={`bt ${to === 'air' ? 'rouge' : 'main'}`} disabled={!may || !fits || busy} title={may ? undefined : 'Pas permis ici'} onClick={() => void go()}><Play size={16} fill="currentColor" /><span>{busy && item?.from ? 'Copie en cours' : to === 'air' ? 'Lancer à l’antenne' : `Envoyer sur ${screen?.name ?? ''}`}</span></button>
-        </div>
-      </footer>
-    </aside>
-  );
-}

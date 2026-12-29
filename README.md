@@ -7,20 +7,28 @@ La réalisation automatique d'une émission de plateau : Studio écoute les micr
   continuer sans. Éteint, tout revient à son état de base. Il s'éteint seul après un temps sans préparation ni tournage.
 - **Le mélangeur** (vMix, ATEM) : les coupes automatiques se font dessus. Une coupe faite dessus à la main donne la main à
   la réalisation, jusqu'à « Reprendre en automatique ». Sans mélangeur, Studio fabrique lui-même le PGM et le CLEAN.
-- **Le parcours du journaliste** (pensé pour une tablette, `/studio/<nom du studio>`), en six étapes : l'émission (prévue
-  dans Newsroom, déjà préparée, vide, ou « Tourner maintenant » sans rien régler) ; son nom, le nombre de personnes, sa
-  durée si elle en a une, ses autres sources ; la place de chacun ; la caméra de chacun, qui en fait le gros plan, cadrée
-  à la main ou par la caméra elle-même (cadrage automatique des Sony) ; l'essai de chacun ; le tournage.
-  « On la refait » retrouve la question à reprendre et retire l'essai raté ; « Bon moment » garde un extrait vertical.
-  À la fin, on relit, on valide : l'émission montée et ses extraits sont fabriqués.
-- **L'écran de contrôle** : pendant les essais, la caméra de la personne essayée et la consigne ; pendant le tournage, le
-  programme plein écran, le temps écoulé et le temps restant. Chaque studio a la sienne, une adresse publique
-  (`/ecran/<nom>-<code>`, qui se change dans le Core) ou une sortie du serveur (SDI, NDI, 2110).
-- **Pendant le tournage** : les autres sources de l'émission (un ordinateur, un lecteur) en grand ou à côté de la personne, les médias (voir plus bas), les invités de Call à faire entrer ou sortir, l'ambiance de lumière.
+- **Trois pages par studio**, ouvertes sans connexion aux postes rangés dans ce studio (Core › Postes) :
+  - **Le contrôle** (`/studio/<nom du studio>`), pour un journaliste seul, au doigt : une page par question. Allumer et
+    essayer le studio ; quelle émission (prévue dans Newsroom, habituelle, nouvelle, ou « Tourner maintenant ») ; son nom,
+    son format (16:9 ou 9:16 d'abord), sa durée ; qui est là, sur place ou à distance (lien Call copié ou envoyé) ; les
+    places et la lumière, projecteur par projecteur sur un node DMX ; la caméra, le cadre et le micro de chacun ; le
+    prompteur ; les vidéos, ce que montrent les écrans ; l'habillage ; les flux à enregistrer, chacun sur un ou plusieurs
+    enregistreurs, et le serveur où ils partent ; la réalisation, le direct ; garder l'émission en modèle. Puis le
+    décompte, l'antenne, la fin, les fichiers. Depuis « Tout est prêt », chaque réponse se change.
+  - **La régie** (`/regie/<nom du studio>`) : le programme, les caméras, ce que l'IA décide et pourquoi, et tous les
+    réglages de l'émission ; « Préparer » et « Enregistrements » (relire, valider, extraits) y sont aussi.
+  - **L'écran de retour** (`/retour/<nom du studio>`) : la personne qu'on essaie et la consigne, le décompte, le programme,
+    le temps restant, le prompteur (`#prompteur` : le texte seul). Il sort aussi en vidéo (SDI, NDI, 2110), ou à une adresse
+    publique (`/ecran/<nom>-<code>`, qui se change dans le Core).
+- **Pendant le tournage** : pause, « on la refait » (l'essai raté est retiré au montage), « bon moment » (un extrait), les
+  autres sources en grand ou à côté de la personne, les médias, les invités à distance, la lumière, l'habillage, le
+  prompteur, qui défile seul ou suit la voix (modèle de parole du Core).
+- **Les retours de son** : l'oreillette de l'animateur et, pour chaque invité à distance, le programme sans sa voix. Ce
+  sont des sorties du studio, à relier dans le Routage.
 - **Le Stream Deck** du studio, branché sur le réseau : allumer, essayer, commencer, choisir une caméra, refaire, terminer.
 - **Le plateau en 3D** : la table, les personnes à leur place, les caméras, les projecteurs dans l'ambiance du moment et ce
   que montrent les écrans, en direct. Le décor (un fichier GLB) et les emplacements se règlent dans le Core, onglet Plateau
-  du studio. L'écran de contrôle sorti en SDI, NDI ou 2110 reste sans 3D.
+  du studio. L'écran de retour sorti en SDI, NDI ou 2110 reste sans 3D.
 - **Les médias** : vidéos, sons et images de l'émission, envoyés de l'ordinateur, pris dans le MAM ou sur un serveur du Core
   (copiés dans l'émission). Jingle et In coupent les micros, Off les laisse ouverts et baisse le son, Fond et Image n'ont
   pas de son. Ils se lancent à l'antenne ou sur un écran du plateau, une fois ou en boucle ; un écran du plateau est une
@@ -28,9 +36,8 @@ La réalisation automatique d'une émission de plateau : Studio écoute les micr
 - **Préparer** : qui est à table, sa caméra, son micro ; les invités à distance ; ce qui s'enregistre, se diffuse, et
   l'habillage. Une liste vérifie tout, et un essai fait parler chacun à son tour. Une émission se reprend d'une fois
   sur l'autre.
-- **Direct** : l'antenne, le plan suivant et sa raison, les caméras, qui parle, les décisions. Automatique (rythme posé,
-  normal ou vif) ou manuel ; un clic sur une caméra, une touche 1 à 9 ou Espace prend la main sur un plan, et
-  l'automatique reprend.
+- **La réalisation** : automatique (rythme posé, normal ou vif) ou manuelle ; prendre la main sur le mélangeur ou dans la
+  régie suffit, à tout moment, et l'automatique se reprend d'une touche.
 - **Enregistrements** : PGM, CLEAN, chaque caméra, chaque micro, une version verticale, une version MP3, et un projet de
   montage pour Premiere et DaVinci où les coupes sont déjà faites. Les HyperDeck et l'enregistrement du mélangeur partent
   en même temps ; les fichiers des HyperDeck sont copiés ensuite. Tous les
@@ -40,7 +47,7 @@ La réalisation automatique d'une émission de plateau : Studio écoute les micr
   l'image.
 
 Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio) : leur nom, leur numéro, leurs caméras (chacune dit si elle est fixe ou motorisée)
-(Sony FR7, BRC-AM7), leur mélangeur, leurs enregistreurs, leurs lumières, ce qui les commande, leur écran de contrôle, et
+(Sony FR7, BRC-AM7), leur mélangeur, leurs enregistreurs, leurs lumières, ce qui les commande, leur écran de retour, et
 ce qui se passe à l'allumage et à la fin. Chacun a ses émissions, ses enregistrements et son bloc
 dans le Routage. Une caméra motorisée se cadre au doigt pendant l'essai ; le cadre se garde avec la place. Dans la
 caméra, VISCA over IP doit être allumé.

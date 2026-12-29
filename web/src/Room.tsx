@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { here } from './api';
 import { watch } from './live';
 import type { Hit, Seat, State as Look, View } from './plateau/plateau';
-import { modelOf, moodOf, overSeat, placedCams, screenHigh, spread, type LookDoc, type StudioSet } from './plateau/set';
+import { modelOf, moodOf, overSeat, spread, type LookDoc, type StudioSet } from './plateau/set';
 import { Stage3D, type Shown, type Tag } from './plateau/Stage3D';
 import type { Show, Wall } from './types';
 
@@ -107,7 +107,4 @@ export function Room({ set, sits, looks, walls, state, view, tags = [], names, o
   return <Stage3D className={c} model={model} mood={mood} state={state} view={view} tags={[...over, ...tags]} screens={screens} onPick={onPick} free={free} fps={fps} />;
 }
 
-/** Au-dessus d'un écran, d'une caméra. */
-export const overScreens = (set: StudioSet, node: (id: string, name: string) => ReactNode): Tag[] => set.set.screens.map((s) => ({ key: s.id, at: [s.x, (s.y || 1.6) + screenHigh(s) / 2 + 0.1, s.z], node: node(s.id, s.name) }));
-export const overCams = (set: StudioSet, node: (id: string) => ReactNode): Tag[] => placedCams(set).flatMap((c) => { const n = node(c.id); return n ? [{ key: c.id, at: [c.x, c.y + 0.32, c.z] as [number, number, number], node: n }] : []; });
 export const label = (on: boolean, name: string, sub?: string, tap?: () => void) => tap ? <button type="button" className={`s3d-tag${on ? ' on' : ''}`} onClick={tap}><b>{name}</b>{sub && <small>{sub}</small>}</button> : <span className={`s3d-tag${on ? ' on' : ''}`}><b>{name}</b>{sub && <small>{sub}</small>}</span>;
