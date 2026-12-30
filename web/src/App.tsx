@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { StatusPill, TopBar, UserMenu, confirmDialog, nameTab, toast } from '@strata/ui';
 import { Film, Power as PowerIcon, Settings, Video } from 'lucide-react';
 import { api, follow, nameRoom, report, setRoom } from './api';
-import { Soon, act } from './guide/Power';
+import { Soon, act, turnOff } from './guide/Power';
 import { connect } from './live';
 import { Regie } from './Regie';
 import { Setup } from './Setup';
@@ -77,7 +77,7 @@ export function App() {
   const mode = w?.power.mode ?? 'on';
   const power = async () => {
     if (mode === 'off') return act('on');
-    if (mode === 'on' && (await confirmDialog({ title: 'Éteindre le studio ?', message: 'Les lumières, les caméras et le mélangeur reviennent à leur état de base.', confirm: 'Éteindre' }))) act('off');
+    if (mode === 'on') await turnOff();
   };
   const says = mode === 'off' ? 'Allumer le studio' : mode === 'on' ? 'Éteindre le studio' : mode === 'starting' ? 'Le studio s’allume' : 'Le studio s’éteint';
   const switch1 = (z: number, c = '') => can('studio.power') && <button type="button" className={`${c} pw p-${mode}`} title={says} aria-label={says} disabled={!me?.airs || !!w?.roll || (mode !== 'off' && mode !== 'on')} onClick={() => void power()}><PowerIcon size={z} /></button>;

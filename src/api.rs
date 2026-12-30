@@ -49,7 +49,7 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/guide/now", post(improvise))
         .route("/api/guide/test", post(try_out))
         .route("/api/guide/frame", post(frame))
-        .route("/api/guide/show", post(begin))
+        .route("/api/guide/show", post(begin).delete(give_up))
         .route("/api/guide/framing", post(framing))
         .route("/api/guide/count", post(count).delete(uncount))
         .route("/api/shows/{id}/invites", post(invite))
@@ -775,6 +775,15 @@ async fn begin(Room(s): Room, me: User, Json(b): Json<Begin>) -> ApiResult<Json<
     let id = guide::begin(&s, &b.plan, w)?;
     s.dests.wake.ring();
     Ok(Json(json!({ "id": id })))
+}
+
+/// La préparation est annulée : plus d'émission ouverte, le studio reste allumé.
+async fn give_up(Room(s): Room, me: User) -> ApiResult<StatusCode> {
+    me.need_air(&s, user::RUN)?;
+    let a = s.clone();
+    blocking(move || guide::give_up(&a)).await??;
+    s.dests.wake.ring();
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Le cadre d'une personne : au doigt, ou la caméra la suit.

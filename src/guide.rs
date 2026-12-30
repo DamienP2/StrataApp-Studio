@@ -169,6 +169,22 @@ pub fn begin(app: &App, plan: &str, mut w: Wish) -> ApiResult<String> {
     Ok(id)
 }
 
+/// On ne tournera pas : l'essai, les médias et les écrans s'arrêtent, l'émission se ferme.
+pub fn give_up(app: &App) -> ApiResult<()> {
+    if app.rolling() || app.guide.lock().unwrap().count.is_some() {
+        return Err(crate::api::clash("not while it is running".into()));
+    }
+    app.insert.stop();
+    app.walls.clear();
+    app.insert.hide();
+    app.change(|c| {
+        c.give_up();
+        Ok(())
+    })?;
+    *app.guide.lock().unwrap() = Guide::default();
+    Ok(())
+}
+
 /// La caméra motorisée de cette personne va sur elle : à son cadre, ou en la suivant seule.
 fn aim(app: &Arc<App>, p: &Person) {
     if let Some(c) = app.studio().camera(&p.cam).filter(|c| c.kind == "ptz") {

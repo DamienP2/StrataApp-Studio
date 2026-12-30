@@ -1,6 +1,6 @@
 // Le contrôle d'un studio (`/<studio>/control`) : une page par action, de l'allumage au dernier fichier.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Plus, Smartphone } from './icons';
+import { Plus, Power, Smartphone } from './icons';
 import { useAwake } from '../guide/parts';
 import { placedLamps } from '../plateau/set';
 import type { View } from '../plateau/plateau';
@@ -11,7 +11,7 @@ import * as B from './begin';
 import * as H from './dress';
 import { CHAIN, CHAPS, pages, root, START } from './flow';
 import * as I from './image';
-import { Asking, C, cx, first, local, Logo, send, useShow, type Ctx, type Flow } from './kit';
+import { ask, Asking, C, cx, first, local, Logo, send, useShow, type Ctx, type Flow } from './kit';
 import * as S from './shoot';
 import { useStudio } from './studio';
 import * as V from './videos';
@@ -125,6 +125,10 @@ export function Control() {
     pret: () => <S.Ready />, decompte: () => <S.Down />, antenne: () => <S.Air stop={() => setStop(true)} />, terminer: () => <S.Stop no={() => setStop(false)} />,
     fichiers: () => <S.Files id={f.take} />, fin: () => <S.End id={f.take} fresh={() => set({ ...START })} />,
   };
+  // Avant le tournage : tout arrêter là, ou éteindre.
+  const may = base.airs && base.can('studio.run') && !!w.show && !!f.from;
+  const giveUp = async () => (await ask({ t: 'Annuler la préparation ?', s: w.show?.quick ? 'Les réglages de cette émission sont perdus. Le studio reste allumé.' : 'L’émission garde ses réglages. Le studio reste allumé.', yes: 'Annuler la préparation', no: 'Continuer' })) && (await send('DELETE', '/api/guide/show')) && set({ ...START });
+  const off = async () => (await ask({ t: 'Éteindre le studio ?', s: 'Les lumières, les caméras et le mélangeur reviennent à leur état de base.', yes: 'Éteindre' })) && B.act('off');
   const room = ['accueil', 'allumage', 'extinction', 'confirmer', 'places', 'ambiance', 'ecran'].includes(k);
   const run = ['antenne', 'decompte', 'accueil', 'allumage', 'extinction', 'fin'].includes(k);
   const chap = list[pos]?.[1] ?? 7;
@@ -132,7 +136,7 @@ export function Control() {
     <C.Provider value={{ ...x, next: at === 'fichiers' ? () => set({ at: 'fin' }) : next }}>
       <div className={cx('app', `k-${k}`, room && 'has')}>
         {room && <Behind k={k} i={i} sel={sel} pick={setSel} lamp={lamp} light={setLamp} />}
-        {!run && <header className="top"><b><Logo />{base.place}</b><div className="prog">{CHAPS.map((n, j) => { const l = list.filter((y) => y[1] === j); const dn = l.filter((y) => list.indexOf(y) < pos).length; return <span key={n} className={j === chap ? 'on' : ''}><i><u style={{ width: `${j < chap ? 100 : j > chap ? 0 : ((dn + 1) / Math.max(1, l.length)) * 100}%` }} /></i>{j === chap && <em>{n}</em>}</span>; })}</div><Hour /></header>}
+        {!run && <header className="top"><b><Logo />{base.place}</b><div className="prog">{CHAPS.map((n, j) => { const l = list.filter((y) => y[1] === j); const dn = l.filter((y) => list.indexOf(y) < pos).length; return <span key={n} className={j === chap ? 'on' : ''}><i><u style={{ width: `${j < chap ? 100 : j > chap ? 0 : ((dn + 1) / Math.max(1, l.length)) * 100}%` }} /></i>{j === chap && <em>{n}</em>}</span>; })}</div><span className="tend">{at !== 'fichiers' && <>{may && <button type="button" onClick={() => void giveUp()}>Annuler</button>}{base.airs && base.can('studio.power') && <button type="button" className="off" onClick={() => void off()}><Power />Éteindre</button>}</>}<Hour /></span></header>}
         <div className={cx('step', way.current)} key={at}>{P[k]?.() ?? null}</div>
         {!up && <p className="lost1">Studio ne répond pas</p>}
         {w.power.offAt && w.power.mode === 'on' && !w.roll && <div className="off1">Le studio va s’éteindre à {hm(w.power.offAt)}<button type="button" onClick={() => void send('POST', '/api/power', { what: 'stay' })}>Rester allumé</button></div>}

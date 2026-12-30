@@ -439,6 +439,12 @@ impl Config {
         p
     }
 
+    /// La préparation est annulée : plus rien n'est ouvert, et une émission du parcours, pas gardée, disparaît.
+    pub fn give_up(&mut self) {
+        self.shows.retain(|s| !s.quick || s.id != self.show);
+        self.show.clear();
+    }
+
     /// Le parcours commence (ou corrige) une émission : chacun a une place, son micro d'habitude et une caméra à lui ;
     /// il en reste une pour le plan large. `sound` : cette caméra a son propre son.
     pub fn begin(&mut self, st: &Studio, w: Wish, sound: impl Fn(&str) -> bool) -> String {
@@ -711,6 +717,9 @@ mod tests {
         // Elle se corrige : les mêmes personnes restent où elles sont.
         c.current_mut().unwrap().people[1].name = "Karim".into();
         assert_eq!(c.begin(&st, w(&id, 4), |_| false), id);
+        let mut gone = c.clone();
+        gone.give_up();
+        assert!(gone.current().is_none() && gone.shows.len() + 1 == c.shows.len());
         let s = c.current().unwrap();
         assert_eq!(seen(s), ["Place 2 2 c4 *", "Karim 1 c3", "Place 3 3 c2", "Place 4 4 "]);
         c.begin(&st, w(&id, 2), |_| false);

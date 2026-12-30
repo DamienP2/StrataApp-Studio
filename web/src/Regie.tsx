@@ -2,12 +2,13 @@
 // ouverte ; à droite, la vérification et l'essai, puis le temps, les micros et les enregistreurs.
 import { useEffect, useRef, useState } from 'react';
 import { Dropdown, Segmented, Switch, confirmDialog, openContextMenu, promptDialog, type MenuEntry } from '@strata/ui';
-import { ArrowDown, ArrowUp, Check, ChevronDown, Clapperboard, CloudUpload, Database, EllipsisVertical, Hand, LogIn, LogOut, Mic, Music, Pencil, Phone, Play, Plus, Server, SlidersHorizontal, Sparkles, Square, Trash2, TriangleAlert, Tv, Users, Volume2, VolumeX } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Clapperboard, CloudUpload, Database, EllipsisVertical, Hand, LogIn, LogOut, Mic, Music, Pencil, Phone, Play, Plus, Power, Server, SlidersHorizontal, Sparkles, Square, Trash2, TriangleAlert, Tv, Users, Volume2, VolumeX } from 'lucide-react';
 import type { Props } from './App';
 import { api, here, report, upload } from './api';
 import { Box, Face, Mood, Picture, Vu, first, hasPicture, named, short, short2 } from './bits';
 import { Chip, CopyDialog, DecksDialog, DressDialog, NEW, PersonDialog, PickDialog, ShowDialog } from './Dialogs';
 import { minutes, mmss } from './guide/parts';
+import { turnOff } from './guide/Power';
 import { listen, useSolo } from './live';
 import { KIND, kinds, launch, playing, remains, right, useBeat } from './Media';
 import { placedLamps } from './plateau/set';
@@ -300,6 +301,10 @@ function Recorders({ w, s }: { w: State; s: Show }) {
   const ok = l.every((x) => x.ok);
   return <section className="grow chk"><header>Enregistreurs{l.length > 0 && <em className={ok ? '' : 'warn'}>{ok ? 'Tout enregistre' : 'À vérifier'}</em>}</header>{l.map((x) => <div key={x.k} className={x.ok ? '' : 'ko'}>{x.ok ? <Check size={16} /> : <TriangleAlert size={16} />}<b>{x.a}</b><span title={x.b}>{x.b}</span></div>)}</section>;
 }
+const giveUp = async (s: Show | null) => (await confirmDialog({ title: 'Annuler la préparation ?', message: s?.quick ? 'Les réglages de cette émission sont perdus. Le studio reste allumé.' : 'L’émission se ferme et garde ses réglages. Le studio reste allumé.', confirm: 'Annuler la préparation', cancel: 'Continuer', danger: !!s?.quick })) && send('DELETE', '/api/guide/show');
+function TurnOff({ w, can, airs }: Pick<Props, 'w' | 'can' | 'airs'>) {
+  return can('studio.power') && w.power.mode === 'on' ? <button type="button" className="btn" disabled={!airs} onClick={() => void turnOff()}><Power size={15} />Éteindre le studio</button> : null;
+}
 function Foot({ w, can, airs, run }: Omit<Props, 'go'>) {
   const t = useNow();
   if (!can('studio.run')) return null;
@@ -307,7 +312,7 @@ function Foot({ w, can, airs, run }: Omit<Props, 'go'>) {
   if (c && !(w.roll && c.at <= now())) return <footer><button type="button" className="btn lg end1" disabled={!airs} onClick={() => send('DELETE', '/api/guide/count')}>Départ dans {Math.max(0, Math.ceil((c.at - t) / 1000))} s, annuler</button></footer>;
   if (w.roll) return <footer><button type="button" className="btn lg end1" disabled={!airs} onClick={() => void run(false)}><Square size={14} fill="currentColor" />Terminer</button></footer>;
   const no = !airs ? 'Ce poste n’a pas la main sur l’antenne' : w.disk.full ? 'Le disque est plein' : !w.programme.format || !w.cams?.length ? 'Aucune caméra n’a d’image' : undefined;
-  return <footer><button type="button" className="btn pri lg" disabled={!!no} title={no} onClick={() => void run(true)}><Play size={15} fill="currentColor" />Lancer le tournage</button></footer>;
+  return <footer><button type="button" className="btn pri lg" disabled={!!no} title={no} onClick={() => void run(true)}><Play size={15} fill="currentColor" />Lancer le tournage</button><button type="button" className="btn" disabled={!airs} onClick={() => void giveUp(w.show)}>Annuler la préparation</button><TurnOff w={w} can={can} airs={airs} /></footer>;
 }
 
 export function Regie({ w, can, airs, run }: Props) {
@@ -324,13 +329,14 @@ export function Regie({ w, can, airs, run }: Props) {
   const others = (e: React.MouseEvent) => {
     const l: MenuEntry[] = [...w.shows].sort((a, b) => b.last - a.last || a.name.localeCompare(b.name)).filter((x) => x.id !== s?.id).map((x) => ({ label: x.name, side: x.last ? day(x.last) : undefined, icon: <Clapperboard size={16} />, onClick: () => send('POST', `/api/shows/${x.id}/open`) }));
     if (l.length) l.push('sep');
-    l.push({ label: 'Nouvelle émission', icon: <Plus size={16} />, onClick: () => setFresh(true) }, { label: 'Renommer', icon: <Pencil size={16} />, onClick: () => void rename() });
-    if (can('studio.shows.remove')) l.push({ label: 'Supprimer', icon: <Trash2 size={16} />, danger: true, onClick: () => void drop() });
+    l.push({ label: 'Nouvelle émission', icon: <Plus size={16} />, onClick: () => setFresh(true) });
+    if (s) l.push({ label: 'Renommer', icon: <Pencil size={16} />, onClick: () => void rename() });
+    if (s && can('studio.shows.remove')) l.push({ label: 'Supprimer', icon: <Trash2 size={16} />, danger: true, onClick: () => void drop() });
     openContextMenu(e, l);
   };
   if (!s) return (
     <main className="none wide">
-      <div><Clapperboard size={40} /><p>Aucune émission</p>{shows && <button type="button" className="btn pri" onClick={() => setFresh(true)}><Plus size={16} />Créer une émission</button>}</div>
+      <div><Clapperboard size={40} /><p>Aucune émission en préparation</p><div className="acts">{shows && w.shows.length > 0 && <button type="button" className="btn pri" onClick={others}>Choisir une émission<ChevronDown size={15} /></button>}{shows && !w.shows.length && <button type="button" className="btn pri" onClick={() => setFresh(true)}><Plus size={16} />Créer une émission</button>}<TurnOff w={w} can={can} airs={airs} /></div></div>
       {fresh && <ShowDialog w={w} onClose={() => setFresh(false)} />}
     </main>
   );
