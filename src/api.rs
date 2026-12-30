@@ -4,7 +4,7 @@ use axum::{
     extract::{Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::Response,
-    routing::{delete, get, patch, post},
+    routing::{get, patch, post},
     Json, Router,
 };
 use serde::Deserialize;
@@ -21,11 +21,11 @@ use tower_http::services::ServeFile;
 use crate::{
     bad, blocking, calls,
     core::Hand,
-    dests, dress, engine, finish, guide,
+    dests, dress, engine, guide,
     hub::{self, Hub, Room},
     insert, live, mix,
     model::{clean, Config, Jingle, Person, Show, Wish, RECORDS},
-    new_id, now_ms, player, power, prompt, rec, screen, takes,
+    new_id, now_ms, player, power, rec, screen, takes,
     user::{self, User},
     walls, ApiResult, App,
 };
@@ -42,7 +42,6 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/shows/{id}/open", post(open))
         .route("/api/shows/{id}/keep", post(keep))
         .route("/api/setup", patch(setup))
-        .route("/api/prompt", post(prompter))
         .route("/api/dress", get(items).post(element))
         .route("/api/air", get(air))
         .route("/api/shows/{id}/air", post(air_clip))
@@ -53,9 +52,6 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/guide/show", post(begin))
         .route("/api/guide/framing", post(framing))
         .route("/api/guide/count", post(count).delete(uncount))
-        .route("/api/guide/mark", post(note))
-        .route("/api/guide/redo", delete(undo))
-        .route("/api/guide/hold", post(hold))
         .route("/api/shows/{id}/invites", post(invite))
         .route("/api/shows/{id}/invites/{person}", get(link).delete(uninvite))
         .route("/api/shows/{id}/invites/{person}/mail", post(mail))
@@ -69,9 +65,6 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/screen", get(address).post(readdress))
         .route("/api/still", get(still).put(set_still).delete(drop_still))
         .route("/api/takes/{id}", get(one).delete(remove))
-        .route("/api/takes/{id}/wave", get(wave))
-        .route("/api/takes/{id}/marks/{mark}", patch(remark))
-        .route("/api/takes/{id}/finish", post(finish))
         .route("/api/takes/{id}/send", post(send))
         .route("/api/takes/{id}/{item}/{what}", get(file))
         .merge(crate::media::routes())
@@ -94,7 +87,10 @@ fn seen(s: &App, desk: bool) {
 }
 
 async fn me(State(h): State<Arc<Hub>>, Room(s): Room, headers: HeaderMap, me: User) -> Json<Value> {
-    let l = h.apps().into_iter().map(|a| a.studio()).map(|x| json!({ "id": x.id, "number": x.number, "name": x.name }));
+    let l = h.apps().into_iter().map(|a| {
+        let x = a.studio();
+        json!({ "id": x.id, "number": x.number, "name": x.name, "slug": h.slug(&a) })
+    });
     Json(json!({
         "studio": s.id,
         // Ce poste est une commande de ce studio.
@@ -159,7 +155,6 @@ fn view(app: &App) -> Value {
         "mixer": desk,
         "lead": app.lead_view(),
         "insert": app.insert.view(),
-        "prompt": prompt::view(app),
         "elements": *app.elements.lock().unwrap(),
         "loads": show.map(|s| s.jingles.iter().filter_map(|j| Some((j.id.clone(), json!(app.loads.of(j)?)))).collect::<Map<_, _>>()),
         "ears": app.speech.ready(),
@@ -192,7 +187,6 @@ fn view(app: &App) -> Value {
         "day": app.day.read().unwrap().plans,
         "known": c.known.iter().take(120).collect::<Vec<_>>(),
         "casts": show.map(|s| dests::casts(app, s).into_iter().map(|d| d.1).collect::<Vec<_>>()),
-        "review": takes::review(app),
         "zone": app.zone.read().unwrap().iana_name(),
     })
 }
@@ -325,7 +319,7 @@ async fn drop_show(Room(s): Room, me: User, Path(id): Path<String>) -> ApiResult
 fn right(k: &str) -> Option<&'static str> {
     Some(match k {
         "name" => user::SHOWS,
-        "people" | "free" | "minutes" | "off" | "rare" | "sound" | "script" => user::PEOPLE,
+        "people" | "free" | "minutes" | "off" | "rare" | "sound" => user::PEOPLE,
         "sources" => user::SOURCES,
         "jingles" | "screens" => user::JINGLES,
         "lights" | "levels" => user::LIGHTS,
@@ -371,7 +365,6 @@ fn fix(s: &mut Show, st: &hub::Studio) -> Result<(), String> {
         || s.to.values().any(|l| l.len() > 32)
         || s.dress.items.len() > 40
         || s.dress.titles.len() > 40
-        || s.script.chars().count() > crate::model::SCRIPT
     {
         return Err("this is too many".into());
     }
@@ -577,13 +570,6 @@ async fn setup(Room(s): Room, me: User, Json(b): Json<Setup>) -> ApiResult<Statu
         c.audio = b.audio.unwrap_or_else(|| c.audio.clone());
         Ok(())
     })?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// Le prompteur : le montrer, le lancer, l'arrêter, sa vitesse, où il en est.
-async fn prompter(Room(s): Room, me: User, Json(b): Json<prompt::Ask>) -> ApiResult<StatusCode> {
-    me.need(user::RUN)?;
-    prompt::ask(&s, &b);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -842,33 +828,6 @@ async fn uncount(Room(s): Room, me: User) -> ApiResult<StatusCode> {
 }
 
 #[derive(Deserialize)]
-struct Note {
-    /// `redo` ou `good`.
-    kind: String,
-}
-
-async fn note(Room(s): Room, me: User, Json(b): Json<Note>) -> ApiResult<StatusCode> {
-    me.need(user::REDO)?;
-    if !["redo", "good"].contains(&b.kind.as_str()) {
-        return Err(bad("this setting is not valid"));
-    }
-    blocking(move || guide::mark(&s, &b.kind)).await?.map_err(clash)?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn undo(Room(s): Room, me: User) -> ApiResult<StatusCode> {
-    me.need(user::REDO)?;
-    guide::undo(&s).map_err(clash)?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn hold(Room(s): Room, me: User, Json(b): Json<Run>) -> ApiResult<StatusCode> {
-    me.need_air(&s, user::HOLD)?;
-    blocking(move || guide::hold(&s, b.on)).await?.map_err(clash)?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(Deserialize)]
 struct Guest {
     name: String,
     #[serde(default)]
@@ -1034,46 +993,6 @@ async fn drop_still(Room(s): Room, me: User) -> ApiResult<StatusCode> {
 async fn one(Room(s): Room, me: User, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     me.need(user::FILES)?;
     Ok(Json(json!(s.takes.get(&id).ok_or_else(gone)?)))
-}
-
-async fn wave(Room(s): Room, me: User, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    me.need(user::FILES)?;
-    Ok(Json(blocking(move || finish::wave(&s, &id)).await?.map_err(clash)?))
-}
-
-#[derive(Deserialize)]
-struct Remark {
-    on: Option<bool>,
-    from: Option<i64>,
-    to: Option<i64>,
-}
-
-/// Un passage remis ou retiré, une coupe déplacée.
-async fn remark(
-    Room(s): Room,
-    me: User,
-    Path((id, m)): Path<(String, String)>,
-    Json(b): Json<Remark>,
-) -> ApiResult<StatusCode> {
-    me.need(user::FINISH)?;
-    let t = s.takes.get(&id).ok_or_else(gone)?;
-    if t.end == 0 || t.made.state == "busy" {
-        return Err(clash("the show is already being made".into()));
-    }
-    s.takes.mark(&id, &m, |m| {
-        let (from, to) = (b.from.unwrap_or(m.from).max(0), b.to.unwrap_or(m.to));
-        if to - from >= 200 {
-            (m.from, m.to) = (from, to);
-        }
-        m.on = b.on.unwrap_or(m.on);
-    });
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn finish(Room(s): Room, me: User, Path(id): Path<String>) -> ApiResult<StatusCode> {
-    me.need(user::FINISH)?;
-    blocking(move || finish::start(&s, &id, &me.display)).await?.map_err(clash)?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn remove(Room(s): Room, me: User, Path(id): Path<String>) -> ApiResult<StatusCode> {

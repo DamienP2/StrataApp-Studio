@@ -356,7 +356,7 @@ fn step(
     app.steer(&cam, took.is_some());
     insert::mics(app);
     takes::shot(app, &cam, now);
-    guide::tick(app, s, now);
+    guide::tick(app, s);
 }
 
 #[cfg(test)]

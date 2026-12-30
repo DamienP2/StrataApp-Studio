@@ -24,7 +24,7 @@ use crate::{
     paint::{rgb, Align, Cache, Canvas, Color, Face, Icon, WHITE},
     power,
     scale::Pic,
-    screen, takes, App,
+    takes, App,
 };
 
 const PORT: u16 = 5343;
@@ -413,9 +413,6 @@ enum Do {
     Cancel,
     Cut(String),
     Auto(bool),
-    Mark(&'static str),
-    Undo,
-    Hold(bool),
     Over,
     More,
     /// Allumer, réessayer, continuer sans, éteindre, rester allumé.
@@ -508,13 +505,9 @@ struct Roll {
     /// Une durée est prévue ; sans : `left` descend sous zéro, c'est le temps écoulé.
     long: bool,
     left: i64,
-    live: bool,
-    guided: bool,
     cams: Vec<(String, String)>,
     on: String,
     manual: bool,
-    redo: bool,
-    hold: bool,
 }
 
 fn first(p: &Person) -> String {
@@ -567,11 +560,10 @@ fn now(app: &App) -> Now {
     let mut l: Vec<&Person> = s.people.iter().collect();
     l.sort_by_key(|p| !p.host);
     n.people = l.iter().map(|p| (p.id.clone(), first(p), g.tests.get(&p.id).map_or("", |t| t.state))).collect();
-    let (redo, hold) = (g.redo.is_some(), g.hold.is_some());
     drop(g);
     n.casts = !dests::casts(app, s).is_empty();
-    let r = app.roll.lock().unwrap().as_ref().map(|r| (r.zero, r.live));
-    n.roll = r.map(|(zero, live)| {
+    let r = app.roll.lock().unwrap().as_ref().map(|r| r.zero);
+    n.roll = r.map(|zero| {
         let on = app.air.lock().unwrap().cam.clone();
         // « Plateau · Invité 1 » : la touche est petite, la fin suffit.
         let short = |n: &str| n.rsplit(" · ").next().unwrap_or(n).to_string();
@@ -579,13 +571,9 @@ fn now(app: &App) -> Now {
         Roll {
             long: s.minutes > 0,
             left: (zero + s.minutes as i64 * 60_000 - now_ms()) / 1000,
-            live: screen::is_live(app, live, Some(s)),
-            guided: live.is_some(),
             cams: app.cams(s).into_iter().map(name).collect(),
             on,
             manual: s.manual,
-            redo,
-            hold,
         }
     });
     n
@@ -660,7 +648,7 @@ fn layout(n: usize, w: &Now, live: bool, shows: bool, page: usize) -> Vec<Option
             head.push(Key { ink: if r.long && r.left <= 300 { AMBER } else { WHITE }, ..key(Do::Nothing, face) });
         }
         let cam = |(id, name): &(String, String)| Key {
-            edge: (*id == r.on && !r.hold).then_some(RED),
+            edge: (*id == r.on).then_some(RED),
             ..key(Do::Cut(id.clone()), Face1::Cam(id.clone(), name.clone()))
         };
         let on = |k: Key, on: bool, c: Color| if on { Key { back: c, ink: DARK, ..k } } else { k };
@@ -683,19 +671,6 @@ fn layout(n: usize, w: &Now, live: bool, shows: bool, page: usize) -> Vec<Option
         } else {
             on(sign(Do::Auto(r.manual), Icon::Auto, "Auto"), !r.manual, BLUE)
         }];
-        if r.guided {
-            if n >= 8 || r.live {
-                end.push(sign(Do::Mark("good"), Icon::Star, "Bon moment"));
-            }
-            end.push(match (r.live, r.redo) {
-                (true, _) => {
-                    let s = if r.hold { "Revenir" } else { "Attente" };
-                    on(sign(Do::Hold(!r.hold), Icon::Hold, s), r.hold, AMBER)
-                }
-                (_, true) => on(sign(Do::Undo, Icon::Undo, "Annuler"), true, AMBER),
-                _ => sign(Do::Mark("redo"), Icon::Redo, "On la refait"),
-            });
-        }
         end.push(Key { back: RED, long: true, ..sign(Do::Over, Icon::Stop, "Terminer") });
         (head, mid, end)
     } else if shows {
@@ -922,9 +897,6 @@ fn go(app: &Arc<App>, d: Do, live: bool) -> Result<(), String> {
             });
             r.map_err(|e| e.1)
         }
-        Do::Mark(k) => guide::mark(app, k),
-        Do::Undo => guide::undo(app),
-        Do::Hold(on) => guide::hold(app, on),
         Do::Over => takes::over(app),
         Do::Power(what) => power::act(app, what),
         Do::Source(id, how) => insert::show(app, &id, insert::Doc::of(how)),
@@ -1070,15 +1042,14 @@ mod tests {
         assert_eq!(said(&l[11..12]), ["Éteindre"]);
         assert!(l[14].as_ref().unwrap().long);
         assert_eq!(said(&layout(6, &w, false, true, 0)), ["Retour", "É1", "É2", "É3", "-", "-"]);
-        w.roll =
-            Some(Roll { long: true, left: 125, guided: true, cams: some(5, "C"), on: "2".into(), ..Roll::default() });
+        w.roll = Some(Roll { long: true, left: 125, cams: some(5, "C"), on: "2".into(), ..Roll::default() });
         let l = layout(15, &w, false, false, 0);
         assert_eq!(said(&l[..7]), ["2:05", "C1", "C2", "C3", "C4", "C5", "-"]);
-        assert_eq!(said(&l[11..]), ["Auto", "Bon moment", "On la refait", "Terminer"]);
+        assert_eq!(said(&l[11..]), ["-", "-", "Auto", "Terminer"]);
         assert_eq!(l[2].as_ref().unwrap().edge, Some(RED));
         // Six touches : les caméras se feuillettent.
-        assert_eq!(said(&layout(6, &w, false, false, 0)), ["C1", "C2", "1/3", "Auto", "On la refait", "Terminer"]);
-        assert_eq!(said(&layout(6, &w, false, false, 2)), ["C5", "-", "3/3", "Auto", "On la refait", "Terminer"]);
+        assert_eq!(said(&layout(6, &w, false, false, 0)), ["C1", "C2", "C3", "1/2", "Auto", "Terminer"]);
+        assert_eq!(said(&layout(6, &w, false, false, 1)), ["C4", "C5", "-", "2/2", "Auto", "Terminer"]);
         // Les autres sources et les jingles suivent les caméras ; la réalisation rend la main d'un appui.
         let mut x = Now {
             sources: vec![("p".into(), "Ordinateur".into(), "side")],
@@ -1087,7 +1058,7 @@ mod tests {
             ..w.clone()
         };
         let l = layout(15, &x, false, false, 0);
-        assert_eq!(said(&l[6..12]), ["Ordinateur", "Médias", "-", "-", "-", "Reprendre"]);
+        assert_eq!(said(&l[6..12]), ["Ordinateur", "Médias", "-", "-", "-", "-"]);
         assert_eq!(l[6].as_ref().unwrap().does, Do::Source("p".into(), "side"));
         assert_eq!(said(&layout(6, &x, false, true, 0)), ["Retour", "J1", "J2", "-", "-", "-"]);
         x.playing = Some(("J1".into(), 7));
@@ -1105,7 +1076,7 @@ mod tests {
     fn pictures_are_turned() {
         let m = model(0x80).unwrap();
         let mut c = Cache::default();
-        let k = Key { edge: Some(RED), ..sign(Do::Now, Icon::Now, "On la refait") };
+        let k = Key { edge: Some(RED), ..sign(Do::Now, Icon::Now, "Maintenant") };
         let b = paint(&mut c, &m, Some(&k), None, 0);
         assert_eq!(picture(&m, &b).unwrap()[..2], [0xFF, 0xD8]);
         let mini = model(0x63).unwrap();

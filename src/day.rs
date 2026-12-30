@@ -38,9 +38,6 @@ pub struct Plan {
     pub name: String,
     /// L'émission de Studio du même nom ; vide : aucune.
     pub show: String,
-    /// Ce qui se lit : le texte des sujets, dans l'ordre.
-    #[serde(skip)]
-    pub script: String,
     #[serde(flatten)]
     pub slot: Slot,
 }
@@ -92,15 +89,6 @@ fn ours(room: &str, st: &Studio, all: &[String]) -> bool {
     known(&st.name) || known(&format!("Studio {}", st.number)) || !all.iter().any(|n| known(n))
 }
 
-/// Les textes lus, un paragraphe par morceau.
-fn script(doc: &Value) -> String {
-    let stories = list(doc, "stories");
-    let on = list(&doc["rundown"], "order").iter().filter_map(|id| stories.iter().find(|x| x["id"] == *id));
-    let on = on.filter(|x| !["brk", "seq", "float", "prep"].iter().any(|k| x[*k] == true));
-    let l = on.flat_map(|x| list(x, "blocks")).map(|b| text(b, "text").trim()).filter(|t| !t.is_empty());
-    l.collect::<Vec<_>>().join("\n\n")
-}
-
 /// Ce que Newsroom dit d'aujourd'hui ; None : il ne répond pas. `all` : les noms de tous les studios.
 pub fn read(app: &App, shows: &[Show], all: &[String]) -> Option<Day> {
     let now = app.now();
@@ -116,7 +104,7 @@ pub fn read(app: &App, shows: &[Show], all: &[String]) -> Option<Day> {
     for x in l.into_iter().take(12) {
         let at = |k: &str| zero + (x[k].as_f64().unwrap_or(0.0) * 1000.0) as i64;
         let doc = app.core.read("newsroom", &format!("/api/rundowns/{}", enc(text(x, "id")))).unwrap_or_default();
-        let (on, script) = (order(&doc), script(&doc));
+        let on = order(&doc);
         let hosts = list(x, "people").iter().filter_map(Value::as_str).map(str::trim).filter(|n| !n.is_empty());
         let mut people: Vec<Guest> = vec![];
         for n in hosts {
@@ -130,7 +118,7 @@ pub fn read(app: &App, shows: &[Show], all: &[String]) -> Option<Day> {
         let name = text(x, "name").to_string();
         let show = shows.iter().find(|s| !s.quick && same(&s.name, &name)).map(|s| s.id.clone()).unwrap_or_default();
         let slot = Slot { start: at("start"), end: at("end"), people, order };
-        plans.push(Plan { id: text(x, "id").into(), name, show, script, slot });
+        plans.push(Plan { id: text(x, "id").into(), name, show, slot });
     }
     Some(Day { plans })
 }
@@ -172,7 +160,6 @@ mod tests {
             { "id": "c", "float": true, "onAir": [{ "name": "Zoé" }] }] });
         let l: Vec<String> = order(&doc).into_iter().map(|g| g.name).collect();
         assert_eq!(l, ["Claire", "Julie", "Karim"]);
-        assert_eq!(script(&doc), "Bonsoir.\n\nBonjour.");
         let p = |n: &str, host| Person { id: n.into(), name: n.into(), host, ..Person::default() };
         let s = Show { people: vec![p("Claire", true), p("karim", false), p("Julie", false)], ..Show::default() };
         let mut spoke = HashMap::new();

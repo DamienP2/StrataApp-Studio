@@ -1,4 +1,4 @@
-// Le contrôle d'un studio (`/studio/<nom>`) : une page par action, de l'allumage au dernier fichier.
+// Le contrôle d'un studio (`/<studio>/control`) : une page par action, de l'allumage au dernier fichier.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus, Smartphone } from 'lucide-react';
 import { useAwake } from '../guide/parts';
@@ -97,7 +97,7 @@ export function Control() {
   const i = +(ni ?? 0);
   const P: Record<string, () => ReactNode> = {
     accueil: () => <B.Home />, allumage: () => <B.Boot />, extinction: () => <B.Boot end />, tests: () => <B.Tests />, confirmer: () => <B.Sure />, emission: () => <B.Show />, nom: () => <B.Name />, format: () => <B.Format />, duree: () => <B.Long />, combien: () => <B.Many />, qui: () => <B.Who i={i} />, anime: () => <B.Host />, lien: () => <B.Link i={i} />, places: () => <B.Seats sel={sel} pick={setSel} />,
-    ambiance: () => <I.Mood lamp={lamp || placedLamps(w.set)[0]?.id || ''} />, camera: () => <I.CamOf i={i} />, cadre: () => <I.Frame i={i} />, micro: () => <I.MicOf i={i} />, distance: () => <I.Far i={i} />, prompteur: () => <I.Prompter />,
+    ambiance: () => <I.Mood lamp={lamp || placedLamps(w.set)[0]?.id || ''} />, camera: () => <I.CamOf i={i} />, cadre: () => <I.Frame i={i} />, micro: () => <I.MicOf i={i} />, distance: () => <I.Far i={i} />,
     videos: () => <V.Videos />, choix: () => <V.Choose />, ou: () => <V.Where i={i} />, son: () => <V.Sound i={i} />, lancer: () => <V.Launch i={i} />, ecran: () => <V.Wall i={i} />,
     habillage: () => <H.Dressed />, style: () => <H.Look />, elements: () => <H.Els />, fonction: () => <H.Role i={i} />, titres: () => <H.Titles />, passage: () => <H.Passing />,
     flux: () => <S.Flux />, iso: () => <S.Isos />, enregistreurs: () => <S.Decks />, serveur: () => <S.Send />, realisation: () => <S.By />, direct: () => <S.Live />, destinations: () => <S.Dests />, modele: () => <S.Keep />,

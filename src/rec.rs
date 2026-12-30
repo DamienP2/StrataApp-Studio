@@ -117,22 +117,6 @@ fn filter(p: &Value, v: &Video, tall: bool) -> String {
     f.join(",")
 }
 
-/// Un fichier déjà à ce profil, monté : la taille et l'entrelacement restent les siens.
-pub fn again(p: &Value) -> String {
-    let (w, h) = size(p);
-    match still(p) {
-        true => format!("bwdif=mode=send_frame:deint=interlaced,scale={w}:{h}"),
-        false => format!("setfield=tff,scale={w}:{h}:interl=1"),
-    }
-}
-
-/// Un extrait vertical ; `wide` : tiré du milieu d'une image large.
-pub fn again_tall(p: &Value, wide: bool) -> String {
-    let (w, h) = size(p);
-    let crop = if wide { "crop=trunc(ih*9/32)*2:ih," } else { "" };
-    format!("bwdif=mode=send_frame:deint=interlaced,{crop}scale={}:{},setsar=1", w.min(h), w.max(h))
-}
-
 /// Les réglages du profil, sans son filtre ; un MP4 ou un MOV en fragments, lisible même coupé net.
 pub fn output(p: &Value) -> Vec<String> {
     let mut l = p["ffmpeg"].as_array().into_iter().flatten().filter_map(Value::as_str).peekable();

@@ -83,9 +83,8 @@ function CopyDialog({ w, s, onClose }: { w: State; s: Show; onClose: () => void 
     <Modal title="Copie automatique" onClose={onClose} onSubmit={save} footer={<><span className="sp" /><button type="button" className="btn" onClick={onClose}>Annuler</button><button type="button" className="btn pri" onClick={save}>Enregistrer</button></>}>
       <div className="mdl">
         <div className="fl"><span>Serveur</span><Dropdown value={v.server} options={[{ value: '', label: 'Aucun' }, ...w.servers.map((x) => ({ value: x.id, label: x.name }))]} onChange={(server) => setV({ ...v, server })} /></div>
-        {v.server && <><div className="fl"><span>Dossier</span><input className="inp" value={v.dir} placeholder="À la racine" onChange={(e) => setV({ ...v, dir: e.target.value })} /></div>
-          <Switch checked={v.all} onChange={(all) => setV({ ...v, all })} label="Copier aussi chaque caméra et chaque micro" /></>}
-        <p className="muted">Quand l’émission est validée : l’émission montée et ses extraits.</p>
+        {v.server && <><div className="fl"><span>Dossier</span><input className="inp" value={v.dir} placeholder="À la racine" onChange={(e) => setV({ ...v, dir: e.target.value })} /></div></>}
+        <p className="muted">À la fin du tournage, tout part ensemble : le programme, les caméras, les micros et le projet de montage, dans un dossier par émission et par jour.</p>
       </div>
     </Modal>
   );

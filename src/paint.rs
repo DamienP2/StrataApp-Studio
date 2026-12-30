@@ -67,11 +67,9 @@ pub enum Icon {
     Right,
     Redo,
     Undo,
-    Star,
     Stop,
     Start,
     Auto,
-    Hold,
     Live,
     Now,
     Power,
@@ -170,14 +168,6 @@ impl Cache {
                         [15.0, 19.5, 11.0, 19.5],
                     ]
                 }
-                Icon::Star => {
-                    let p = |i: usize| {
-                        let (r, a) =
-                            (if i.is_multiple_of(2) { 9.5 } else { 3.2 }, (i as f32 * 45.0 - 90.0).to_radians());
-                        [12.0 + r * a.cos(), 12.0 + r * a.sin()]
-                    };
-                    (0..8).map(|i| [p(i), p(i + 1)]).map(|[a, b]| [a[0], a[1], b[0], b[1]]).collect()
-                }
                 Icon::Stop => (0..12).map(|i| [6.5, 6.5 + i as f32, 17.5, 6.5 + i as f32]).collect(),
                 Icon::Start => (0..9).flat_map(|i| ring(i as f32, 0.0, 360.0)).collect(),
                 Icon::Auto => vec![
@@ -188,16 +178,6 @@ impl Cache {
                     [18.5, 12.5, 21.5, 12.5],
                     [9.0, 3.5, 9.0, 6.5],
                     [7.5, 5.0, 10.5, 5.0],
-                ],
-                Icon::Hold => vec![
-                    [3.0, 4.5, 21.0, 4.5],
-                    [21.0, 4.5, 21.0, 19.5],
-                    [21.0, 19.5, 3.0, 19.5],
-                    [3.0, 19.5, 3.0, 4.5],
-                    [3.5, 17.0, 9.0, 11.0],
-                    [9.0, 11.0, 13.0, 15.0],
-                    [13.0, 15.0, 16.0, 12.5],
-                    [16.0, 12.5, 20.5, 17.0],
                 ],
                 Icon::Live => {
                     let mut l = ring(5.5, -45.0, 45.0);

@@ -120,14 +120,15 @@ impl Hub {
 
     /// Le nom d'un studio dans une adresse : `voltaire` ; un deuxième du même nom a son numéro.
     pub fn slug(&self, a: &App) -> String {
-        // « Studio Voltaire » : `/studio/voltaire`.
+        // « Studio Voltaire » : `/voltaire/regie`.
         let of = |a: &App| {
             let s = slug(&a.studio().name);
             let s = s.strip_prefix("studio-").unwrap_or(&s);
-            if s.is_empty() {
-                "studio".into()
-            } else {
-                s.to_string()
+            match s {
+                "" => "studio".into(),
+                // Des débuts d'adresse déjà pris.
+                "api" | "s" | "e" | "assets" | "strata" => format!("studio-{s}"),
+                s => s.to_string(),
             }
         };
         let own = of(a);
@@ -227,10 +228,10 @@ impl Hub {
     pub fn plugged(&self) -> Value {
         let l = self.apps().into_iter().map(|a| {
             let (mut v, slug) = (a.plugged(), self.slug(&a));
-            v["page"] = json!({ "online": a.config_open(), "url": format!("/studio/{slug}") });
+            v["page"] = json!({ "online": a.config_open(), "url": format!("/{slug}/control") });
             // Ouvertes sans connexion aux postes déclarés ; l'écran garde aussi son adresse à code (une télévision).
-            v["desk"] = json!({ "online": crate::now_ms() - a.ruled.load(Ordering::Relaxed) < 25_000, "url": format!("/regie/{slug}") });
-            v["screen"]["url"] = json!(format!("/retour/{slug}"));
+            v["desk"] = json!({ "online": crate::now_ms() - a.ruled.load(Ordering::Relaxed) < 25_000, "url": format!("/{slug}/regie") });
+            v["screen"]["url"] = json!(format!("/{slug}/retour"));
             (a.id.clone(), v)
         });
         json!({ "studios": l.collect::<serde_json::Map<_, _>>() })
@@ -342,7 +343,7 @@ impl App {
 
     /// L'adresse de son écran de contrôle.
     pub fn door(&self, slug: &str) -> String {
-        format!("/ecran/{slug}-{}", self.config().door)
+        format!("/{slug}/retour/{}", self.config().door)
     }
 
     fn plugged(&self) -> Value {

@@ -8,23 +8,23 @@ stations = ["outputs"]   # par poste (Core › Postes)
 prep = ["outputs"]       # préparer et passer à l'antenne : deux droits
 
 [requires]
-core = ">=0.5.234, <1"
+core = ">=0.5.235, <1"
 
 [run]
 command = "bin/strata-studio"
 
-# L'écran de contrôle (`/ecran/<studio>-<code>`) s'ouvre sans session ; un code ne se devine pas.
+# L'écran de contrôle (`/<studio>/retour/<code>`) s'ouvre sans session ; un code ne se devine pas.
 [relay]
-public = ["/e/", "/ecran/", "/assets/", "/theme.js", "/favicon.svg"]
+public = ["/e/", "/*/retour/*", "/assets/", "/theme.js", "/favicon.svg"]
 
 # Les trois pages d'un studio (régie, contrôle, retour), sans connexion, sur les postes déclarés dans le Core.
 [alone]
-paths = ["/regie/", "/studio/", "/retour/", "/s/"]
+paths = ["/*/control/", "/*/regie/", "/*/retour/", "/s/"]
 rights = [
-  "studio.power", "studio.run", "studio.redo", "studio.hold", "studio.cut", "studio.computer", "studio.jingle",
+  "studio.power", "studio.run", "studio.cut", "studio.computer", "studio.jingle",
   "studio.screens", "studio.guests", "studio.lights", "studio.pace", "studio.listen", "studio.people",
   "studio.invite", "studio.record", "studio.broadcast", "studio.dress", "studio.jingles", "studio.shows",
-  "studio.files", "studio.files.finish", "studio.files.send",
+  "studio.files", "studio.files.send",
 ]
 
 [alone.asks]
@@ -91,18 +91,6 @@ was = ["studio.run"]
 id = "studio.run"
 group = "Pendant l’émission"
 name = "Lancer et terminer le tournage"
-default = false
-
-[[rights]]
-id = "studio.redo"
-group = "Pendant l’émission"
-name = "Refaire un passage, noter un bon moment"
-default = false
-
-[[rights]]
-id = "studio.hold"
-group = "Pendant l’émission"
-name = "Afficher l’image d’attente"
 default = false
 
 [[rights]]
@@ -212,12 +200,6 @@ id = "studio.files"
 group = "Enregistrements"
 name = "Voir et lire les enregistrements"
 default = true
-
-[[rights]]
-id = "studio.files.finish"
-group = "Enregistrements"
-name = "Revoir et valider l’émission"
-default = false
 
 [[rights]]
 id = "studio.files.download"

@@ -8,24 +8,26 @@ La réalisation automatique d'une émission de plateau : Studio écoute les micr
 - **Le mélangeur** (vMix, ATEM) : les coupes automatiques se font dessus. Une coupe faite dessus à la main donne la main à
   la réalisation, jusqu'à « Reprendre en automatique ». Sans mélangeur, Studio fabrique lui-même le PGM et le CLEAN.
 - **Trois pages par studio**, ouvertes sans connexion aux postes rangés dans ce studio (Core › Postes) :
-  - **Le contrôle** (`/studio/<nom du studio>`), pour un journaliste seul, au doigt : une page par question. Allumer et
+  - **Le contrôle** (`/<nom du studio>/control`), pour un journaliste seul, au doigt : une page par question. Allumer et
     essayer le studio ; quelle émission (prévue dans Newsroom, habituelle, nouvelle, ou « Tourner maintenant ») ; son nom,
     son format (16:9 ou 9:16 d'abord), sa durée ; qui est là, sur place ou à distance (lien Call copié ou envoyé) ; les
-    places et la lumière, projecteur par projecteur sur un node DMX ; la caméra, le cadre et le micro de chacun ; le
-    prompteur ; les vidéos, ce que montrent les écrans ; l'habillage ; les flux à enregistrer, chacun sur un ou plusieurs
+    places et la lumière, projecteur par projecteur sur un node DMX ; la caméra, le cadre et le micro de chacun ;
+    les vidéos, ce que montrent les écrans ; l'habillage ; les flux à enregistrer, chacun sur un ou plusieurs
     enregistreurs, et le serveur où ils partent ; la réalisation, le direct ; garder l'émission en modèle. Puis le
     décompte, l'antenne, la fin, les fichiers. Depuis « Tout est prêt », chaque réponse se change.
-  - **La régie** (`/regie/<nom du studio>`) : le programme, les caméras, ce que l'IA décide et pourquoi, et tous les
-    réglages de l'émission ; « Préparer » et « Enregistrements » (relire, valider, extraits) y sont aussi.
-  - **L'écran de retour** (`/retour/<nom du studio>`) : la personne qu'on essaie et la consigne, le décompte, le programme,
-    le temps restant, le prompteur (`#prompteur` : le texte seul). Il sort aussi en vidéo (SDI, NDI, 2110), ou à une adresse
-    publique (`/ecran/<nom>-<code>`, qui se change dans le Core).
-- **Pendant le tournage** : pause, « on la refait » (l'essai raté est retiré au montage), « bon moment » (un extrait), les
-  autres sources en grand ou à côté de la personne, les médias, les invités à distance, la lumière, l'habillage, le
-  prompteur, qui défile seul ou suit la voix (modèle de parole du Core).
+  - **La régie** (`/<nom du studio>/regie`) : le programme, les caméras, ce que l'IA décide et pourquoi, et tous les
+    réglages de l'émission ; « Préparer » et « Enregistrements » y sont aussi.
+  - **L'écran de retour** (`/<nom du studio>/retour`) : la personne qu'on essaie et la consigne, le décompte, le programme,
+    le temps restant. Il sort aussi en vidéo (SDI, NDI, 2110), ou à une adresse publique (`/<nom>/retour/<code>`, qui se
+    change dans le Core).
+- **Pendant le tournage** : les autres sources en grand ou à côté de la personne, les médias, les invités à distance, la
+  lumière, l'habillage.
+- **Après le tournage**, tout part ensemble sur un serveur du Core, dans `<émission>/<jour et heure>` : le PGM, le CLEAN,
+  chaque caméra, chaque micro, le MP3 et le projet de montage (Premiere, DaVinci) qui les relie, puis ce que les HyperDeck
+  ont gardé. C'est le serveur du studio, ou celui choisi pour l'émission.
 - **Les retours de son** : l'oreillette de l'animateur et, pour chaque invité à distance, le programme sans sa voix. Ce
   sont des sorties du studio, à relier dans le Routage.
-- **Le Stream Deck** du studio, branché sur le réseau : allumer, essayer, commencer, choisir une caméra, refaire, terminer.
+- **Le Stream Deck** du studio, branché sur le réseau : allumer, essayer, commencer, choisir une caméra, terminer.
 - **Le plateau en 3D** : la table, les personnes à leur place, les caméras, les projecteurs dans l'ambiance du moment et ce
   que montrent les écrans, en direct. Le décor (un fichier GLB) et les emplacements se règlent dans le Core, onglet Plateau
   du studio. L'écran de retour sorti en SDI, NDI ou 2110 reste sans 3D.

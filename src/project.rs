@@ -201,21 +201,6 @@ fn build(t: &Take, l: &[(Item, Media)]) -> Option<String> {
         }
     }
     x += "</audio></media>\n";
-    for m in &t.marks {
-        let name = match m.kind.as_str() {
-            "redo" => "À refaire",
-            "good" => "Bon moment",
-            _ => "Image d’attente",
-        };
-        let to = if m.to == 0 { long } else { m.to.min(long) };
-        let _ = writeln!(
-            x,
-            "<marker><name>{name}</name><comment>{}</comment><in>{}</in><out>{}</out></marker>",
-            text(&m.text),
-            frames(m.from.max(0), seq),
-            frames(to, seq)
-        );
-    }
     x += "</sequence>\n</xmeml>\n";
     Some(x)
 }
@@ -235,7 +220,6 @@ pub fn write(app: &App, t: &Take, file: &Path) -> Option<Result<(), String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::takes::Mark;
 
     fn cut(at: i64, cam: &str) -> (i64, String) {
         (at, cam.into())
@@ -272,7 +256,6 @@ mod tests {
         let t = Take {
             name: "Le <Club>".into(),
             cuts: vec![cut(0, "a"), cut(4000, "b"), cut(6000, "")],
-            marks: vec![Mark { kind: "good".into(), from: 1000, to: 2000, ..Mark::default() }],
             ..Take::default()
         };
         let x = build(&t, &l).unwrap();
@@ -282,7 +265,6 @@ mod tests {
         assert!(x.contains("Cam 2 &amp; 3") && x.contains("Le &lt;Club&gt;"));
         assert_eq!(x.matches("<pathurl>").count(), 4);
         assert_eq!((x.matches("<file ").count(), x.matches("<clipitem ").count()), (7, 7));
-        assert!(x.contains("<in>25</in><out>50</out></marker>"));
         for k in ["track", "clipitem", "media", "sequence", "video", "audio"] {
             assert_eq!(
                 x.matches(&format!("<{k}>")).count() + x.matches(&format!("<{k} ")).count(),

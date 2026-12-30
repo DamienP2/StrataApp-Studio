@@ -29,7 +29,7 @@ export function pages(w: State, f: Flow): Stop[] {
     l.push([`micro-${i}`, 3]);
   });
   s.people.forEach((p, i) => p.remote && l.push([`distance-${i}`, 3]));
-  l.push(['prompteur', 3], ['videos', 4]);
+  l.push(['videos', 4]);
   const clips = s.jingles.filter((j) => j.kind !== 'back');
   if (f.said.videos ?? clips.length > 0) {
     l.push(['choix', 4]);
@@ -70,5 +70,5 @@ export const CHAIN: Record<string, string[]> = {
 };
 export const root = (id = '') => id.split('-')[0];
 
-const TITLES: Record<string, string> = { tests: 'Essai du matériel', confirmer: 'Tout est bon ?', emission: 'Choix de l’émission', nom: 'Nom', format: 'Format', duree: 'Durée', combien: 'Nombre de personnes', qui: 'Qui est là', anime: 'Qui anime', lien: 'Invitation', places: 'Placement', ambiance: 'Lumière', camera: 'Caméra', cadre: 'Cadre', micro: 'Micro', distance: 'Liaison à distance', prompteur: 'Prompteur', videos: 'Vidéos', choix: 'Choix des vidéos', ou: 'Où la montrer', son: 'Son de la vidéo', lancer: 'Lancement de la vidéo', ecran: 'Écrans du plateau', habillage: 'Habillage', style: 'Choix de l’habillage', elements: 'Éléments de l’habillage', fonction: 'Fonctions', titres: 'Titres', passage: 'Habillage', flux: 'À enregistrer', iso: 'Caméras à part', enregistreurs: 'Enregistreurs', serveur: 'Serveur', realisation: 'Réalisation', direct: 'Direct', destinations: 'Destinations', modele: 'Émission habituelle', pret: 'Prêt à tourner' };
+const TITLES: Record<string, string> = { tests: 'Essai du matériel', confirmer: 'Tout est bon ?', emission: 'Choix de l’émission', nom: 'Nom', format: 'Format', duree: 'Durée', combien: 'Nombre de personnes', qui: 'Qui est là', anime: 'Qui anime', lien: 'Invitation', places: 'Placement', ambiance: 'Lumière', camera: 'Caméra', cadre: 'Cadre', micro: 'Micro', distance: 'Liaison à distance', videos: 'Vidéos', choix: 'Choix des vidéos', ou: 'Où la montrer', son: 'Son de la vidéo', lancer: 'Lancement de la vidéo', ecran: 'Écrans du plateau', habillage: 'Habillage', style: 'Choix de l’habillage', elements: 'Éléments de l’habillage', fonction: 'Fonctions', titres: 'Titres', passage: 'Habillage', flux: 'À enregistrer', iso: 'Caméras à part', enregistreurs: 'Enregistreurs', serveur: 'Serveur', realisation: 'Réalisation', direct: 'Direct', destinations: 'Destinations', modele: 'Émission habituelle', pret: 'Prêt à tourner' };
 export const title = (id: string) => TITLES[root(id)] ?? '';

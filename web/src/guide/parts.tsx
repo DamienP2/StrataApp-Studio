@@ -1,8 +1,8 @@
 // Ce que partagent la tablette et l'écran de contrôle : les visages, les images, la voix, le temps.
-import { useEffect, type ReactNode } from 'react';
+import { useEffect } from 'react';
 import { initials } from '../bits';
 import { useView } from '../live';
-import type { Redo, Tried } from '../types';
+import type { Tried } from '../types';
 
 export const Av = ({ n, s = 40 }: { n: string; s?: number }) => <span className="av" style={{ width: s, height: s, fontSize: Math.round(s * 0.34) }}>{initials(n)}</span>;
 /** Le prénom ; « Place 2 » tant qu'on ne sait pas qui s'y assoit. */
@@ -14,7 +14,6 @@ export function Eye({ id, ok = true, big, soft, c = '' }: { id?: string | null; 
   return <div className={`pic ${soft ? 'soft' : ''} ${c}`}>{id && ok && <canvas ref={ref} />}</div>;
 }
 
-
 /** 22:52, ou 1:05:00. */
 export const mmss = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -23,14 +22,6 @@ export const mmss = (ms: number) => {
 };
 /** 45 min, 1 h 05 ; 0 : pas de durée prévue. */
 export const minutes = (n: number) => (!n ? 'Libre' : n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${String(n % 60).padStart(2, '0')}` : ''}`);
-/** 1 min 57, 42 s. */
-export const lasts = (ms: number) => {
-  const s = Math.max(1, Math.round(ms / 1000));
-  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${String(s % 60).padStart(2, '0')}` : ''}`;
-};
-
-
-
 /** Ce que l'essai demande : la consigne en couleur, puis ce qu'il faut dire. */
 export const asks = (n: string, state: Tried | undefined, other: string): [string, string] => {
   const f = first(n);
@@ -46,10 +37,6 @@ export const asks = (n: string, state: Tried | undefined, other: string): [strin
 };
 export const of = (n: string) => (/^[aeiouyhàâéèêëîïôöùûü]/i.test(n) ? `d’${n}` : `de ${n}`);
 
-/** Ce qu'on reprend : la question mot pour mot si Studio l'a comprise. */
-export const again = (r: Redo): [string, string] => [r.question ? 'On reprend à la question' : 'On reprend la réponse', r.text || (r.question ? 'Reprenez à la dernière question' : 'Reprenez la dernière réponse')];
-
-
 /** L'écran ne s'éteint pas. */
 export function useAwake() {
   useEffect(() => {
@@ -60,5 +47,3 @@ export function useAwake() {
     return () => (document.removeEventListener('visibilitychange', take), void lock?.release());
   }, []);
 }
-
-export const B = ({ c = '', off, onClick, title, children }: { c?: string; off?: boolean; onClick?: () => void; title?: string; children: ReactNode }) => <button type="button" className={`bt ${c}`} disabled={off} title={title} onClick={onClick}>{children}</button>;

@@ -28,7 +28,6 @@ mod paint;
 mod player;
 mod power;
 mod project;
-mod prompt;
 mod ptz;
 mod rec;
 mod retour;
@@ -117,7 +116,6 @@ pub struct App {
     pub names: Mutex<dress::Names>,
     /// Les éléments de Graphics mis à l'image par une main ou par la réalisation, et ce qu'ils disent.
     pub elements: Mutex<BTreeMap<String, String>>,
-    pub prompt: Mutex<prompt::Prompt>,
     /// Au nom de qui Studio agit dans Graphics et Air : la dernière personne qui a appuyé.
     pub hand: Mutex<core::Hand>,
     /// Les médias posés sur les HyperDeck.
@@ -127,8 +125,6 @@ pub struct App {
     pub dests: dests::Dests,
     pub takes: takes::Takes,
     pub roll: Mutex<Option<takes::Roll>>,
-    /// Les émissions en train d'être fabriquées (%).
-    pub making: Mutex<HashMap<String, u8>>,
     pub guide: Mutex<guide::Guide>,
     /// Ce qu'a dit chaque micro (l'entrée, le canal).
     pub ears: Mutex<HashMap<(String, u8), guide::Tape>>,
@@ -186,14 +182,12 @@ impl App {
             out: Default::default(),
             names: Default::default(),
             elements: Default::default(),
-            prompt: Default::default(),
             hand: Default::default(),
             loads: Default::default(),
             ruled: Default::default(),
             dests: Default::default(),
             takes: takes::Takes::open(takes),
             roll: Default::default(),
-            making: Default::default(),
             guide: Default::default(),
             ears: Default::default(),
             day: Default::default(),

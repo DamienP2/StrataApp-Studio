@@ -28,7 +28,7 @@ pub struct Item {
     pub id: String,
     /// « Programme », « Cam 2 », « Micro de Claire ».
     pub name: String,
-    /// Sa place parmi `model::RECORDS` ; `project`, `deck` (un HyperDeck), `edit`, `extract`.
+    /// Sa place parmi `model::RECORDS` ; `mp3`, `project`, `deck` (un HyperDeck).
     pub kind: String,
     pub file: String,
     /// La caméra filmée.
@@ -61,38 +61,11 @@ pub struct Take {
     pub end: i64,
     pub by: String,
     pub items: Vec<Item>,
-    /// L'émission, et ce qui s'est passé pendant (ms depuis le début des fichiers).
     pub show: String,
-    pub marks: Vec<Mark>,
     /// Les plans à l'antenne (ms depuis le début des fichiers, la caméra ; vide : autre chose qu'une caméra).
     pub cuts: Vec<(i64, String)>,
-    /// Lancé par le journaliste : à revoir et à valider.
-    pub guided: bool,
-    pub made: Made,
-}
-
-/// Un passage à refaire (`redo`), un bon moment (`good`), l'image d'attente (`hold`).
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(default)]
-pub struct Mark {
-    pub id: String,
-    pub kind: String,
-    pub from: i64,
-    /// 0 : pas encore fini.
-    pub to: i64,
-    /// Retiré de l'émission ; pour un bon moment, à garder en extrait.
-    pub on: bool,
-    pub who: String,
-    pub question: bool,
-    pub text: String,
-}
-
-/// L'émission validée : rien, `busy`, `ok`, `error`.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(default)]
-pub struct Made {
-    pub state: String,
-    pub error: String,
+    /// Tout est rangé : rien ne s'ajoutera plus.
+    pub done: bool,
 }
 
 /// Le tournage en cours.
@@ -159,9 +132,7 @@ impl Takes {
                 }
                 let _ = model::write(&p.join("take.json"), &t);
             }
-            if t.made.state == "busy" {
-                t.made = Made { state: "error".into(), error: "stopped".into() };
-            }
+            t.done = true;
             for s in t.items.iter_mut().flat_map(|i| &mut i.sent).filter(|s| s.state == "wait") {
                 (s.state, s.error) = ("error".into(), "stopped".into());
             }
@@ -200,18 +171,6 @@ impl Takes {
         if let Err(e) = model::write(&self.folder(id).join("take.json"), t) {
             tracing::warn!("WARN take {id}: {e}");
         }
-    }
-
-    pub fn add_mark(&self, id: &str, m: Mark) {
-        self.edit(id, |t| t.marks.push(m));
-    }
-
-    pub fn mark(&self, id: &str, mark: &str, f: impl FnOnce(&mut Mark)) {
-        self.edit(id, |t| {
-            if let Some(m) = t.marks.iter_mut().find(|m| m.id == mark) {
-                f(m);
-            }
-        });
     }
 
     pub fn item(&self, take: &str, item: &str, f: impl FnOnce(&mut Item)) {
@@ -387,7 +346,6 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Resul
         at,
         by: by.into(),
         show: s.id.clone(),
-        guided: live.is_some(),
         ..Take::default()
     };
     let mut jobs = vec![];
@@ -539,8 +497,6 @@ pub fn stop(app: &App) -> Result<(), String> {
     app.takes.edit(&r.id, |t| {
         t.end = end;
         t.cuts = r.cuts.clone();
-        // Une reprise jamais dite : ce qui était à refaire est retiré jusqu'au bout.
-        t.marks.iter_mut().filter(|m| m.to == 0 || m.to > end - r.zero).for_each(|m| m.to = end - r.zero);
     });
     app.dests.wake.ring();
     tracing::info!("the show is over");
@@ -578,21 +534,6 @@ pub fn finish(app: &App, most: Duration) {
     }
 }
 
-/// Les tournages du journaliste qui attendent d'être validés, et celui qui se fabrique.
-pub fn review(app: &App) -> Vec<Value> {
-    let l = app.takes.list.lock().unwrap();
-    let making = app.making.lock().unwrap();
-    l.iter()
-        .filter(|t| t.guided && t.end > 0)
-        .take(12)
-        .map(|t| {
-            let ready = t.items.iter().any(|i| i.kind == "pgm" && !i.busy && i.size > 0);
-            json!({ "id": t.id, "name": t.name, "show": t.show, "at": t.at, "end": t.end, "ready": ready,
-                "state": t.made.state, "error": t.made.error, "progress": making.get(&t.id) })
-        })
-        .collect()
-}
-
 /// Ce que la page montre du tournage.
 pub fn view(app: &App) -> Value {
     let r = app.roll.lock().unwrap();
@@ -607,9 +548,7 @@ pub fn view(app: &App) -> Value {
             json!({ "name": i.name, "kind": i.kind, "ok": i.busy, "error": i.error, "lost": lost })
         })
         .collect();
-    let marks: Vec<Value> =
-        t.iter().flat_map(|t| &t.marks).map(|m| json!({ "kind": m.kind, "from": m.from })).collect();
-    json!({ "id": r.id, "at": r.at, "zero": r.zero, "live": screen::is_live(app, r.live, app.config().current()), "guided": r.live.is_some(), "show": r.show, "by": r.by, "files": files, "marks": marks })
+    json!({ "id": r.id, "at": r.at, "zero": r.zero, "live": screen::is_live(app, r.live, app.config().current()), "show": r.show, "by": r.by, "files": files })
 }
 
 /// Le nom d'un fichier hors de Studio : téléchargé, ou copié sur un serveur.
@@ -684,62 +623,72 @@ pub fn shot(app: &App, cam: &str, now: i64) {
     }
 }
 
-/// Une fois les fichiers fermés : le MP3, le projet de montage, les fichiers des HyperDeck, puis la copie.
+/// Une fois les fichiers fermés : le MP3 et le projet de montage, puis tout part ensemble, au même endroit ; ce que les
+/// HyperDeck ont gardé les rejoint.
 fn after(app: &Arc<App>, id: &str) {
     let (app, id) = (app.clone(), id.to_string());
     std::thread::spawn(move || {
         speech::gentle();
-        let ready = || app.takes.get(&id).is_some_and(|t| t.items.iter().all(|i| !i.busy));
-        for _ in 0..600 {
-            if ready() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        let Some(t) = app.takes.get(&id) else { return };
-        if t.items.is_empty() {
-            return;
-        }
-        let c = app.config();
-        let show = c.shows.iter().find(|s| s.id == t.show);
-        if show.is_some_and(|s| s.record.iter().any(|r| r == "mp3")) {
-            finish::sound(&app, &id);
-        }
-        let name = "Projet de montage";
-        let mut item = Item { id: new_id(), name: name.into(), kind: "project".into(), ..Item::default() };
-        item.file = file_name(name, "xml");
-        let file = app.takes.folder(&id).join(&item.file);
-        if let Some(r) = project::write(&app, &t, &file) {
-            item.size = file.metadata().map_or(0, |m| m.len());
-            item.error = r.err().unwrap_or_default();
-            app.takes.edit(&id, |t| t.items.push(item));
-        }
-        store(&app, &id, |k| !["edit", "extract"].contains(&k));
-        if app.studio().power.off.recorders == "copy" {
-            for r in app.studio().recorders.iter().filter(|r| r.kind == "hyperdeck") {
-                fetch(&app, &t, r);
-            }
-        }
+        gather(&app, &id);
+        app.takes.edit(&id, |t| t.done = true);
     });
 }
 
-/// Où vont les fichiers d'un studio : le serveur réglé dans le Core, un dossier par émission et par jour. Une émission
-/// qui a sa propre copie garde la sienne, à la validation.
+fn gather(app: &Arc<App>, id: &str) {
+    let ready = || app.takes.get(id).is_some_and(|t| t.items.iter().all(|i| !i.busy));
+    for _ in 0..600 {
+        if ready() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let Some(t) = app.takes.get(id) else { return };
+    if t.items.is_empty() {
+        return;
+    }
+    let c = app.config();
+    let show = c.shows.iter().find(|s| s.id == t.show);
+    if show.is_some_and(|s| s.record.iter().any(|r| r == "mp3")) {
+        finish::sound(app, id);
+    }
+    let name = "Projet de montage";
+    let mut item = Item { id: new_id(), name: name.into(), kind: "project".into(), ..Item::default() };
+    item.file = file_name(name, "xml");
+    let file = app.takes.folder(id).join(&item.file);
+    if let Some(r) = project::write(app, &t, &file) {
+        item.size = file.metadata().map_or(0, |m| m.len());
+        item.error = r.err().unwrap_or_default();
+        app.takes.edit(id, |t| t.items.push(item));
+    }
+    store(app, id, |_| true);
+    if app.studio().power.off.recorders == "copy" {
+        for r in app.studio().recorders.iter().filter(|r| r.kind == "hyperdeck") {
+            fetch(app, &t, r);
+        }
+    }
+}
+
+/// Où vont tous les fichiers d'un tournage : le serveur choisi pour l'émission, sinon celui du studio (réglé dans le
+/// Core) ; un dossier par émission et par jour.
 pub fn depot(app: &App, t: &Take) -> Option<(String, String)> {
     let c = app.config();
     let s = c.shows.iter().find(|s| s.id == t.show);
     let st = app.studio();
-    if st.store.server.is_empty() || s.is_some_and(|s| !s.copy.server.is_empty()) {
+    let (server, base) = match s.filter(|s| !s.copy.server.is_empty()) {
+        Some(s) => (s.copy.server.clone(), s.copy.dir.clone()),
+        None => (st.store.server.clone(), st.store.dir.clone()),
+    };
+    if server.is_empty() {
         return None;
     }
     let part = |n: &str| file_name(n, "").trim_end_matches('.').to_string();
     let at = jiff::Timestamp::from_millisecond(t.at).ok()?.to_zoned(app.zone.read().unwrap().clone());
     let show = s.map_or(t.name.clone(), |s| s.name.clone());
-    let dir = [st.store.dir.clone(), part(&show), at.strftime("%Y-%m-%d %Hh%M").to_string()];
-    Some((st.store.server.clone(), dir.into_iter().filter(|d| !d.is_empty()).collect::<Vec<_>>().join("/")))
+    let dir = [base, part(&show), at.strftime("%Y-%m-%d %Hh%M").to_string()];
+    Some((server, dir.into_iter().filter(|d| !d.is_empty()).collect::<Vec<_>>().join("/")))
 }
 
-/// Copie ces fichiers sur le serveur du studio.
+/// Copie ces fichiers là où vont ceux du tournage.
 pub fn store(app: &Arc<App>, id: &str, kinds: impl Fn(&str) -> bool) {
     let Some(t) = app.takes.get(id) else { return };
     let Some((server, dir)) = depot(app, &t) else { return };
@@ -771,7 +720,7 @@ fn fetch(app: &Arc<App>, t: &Take, r: &Recorder) {
         Ok(_) => return app.tell(&format!("{} n’a rien enregistré", r.name)),
         Err(e) => return app.tell(&format!("{} : {e}", r.name)),
     };
-    for (n, (path, size)) in l.iter().enumerate() {
+    for (n, (path, _)) in l.iter().enumerate() {
         let name = if l.len() > 1 { format!("{} {}", r.name, n + 1) } else { r.name.clone() };
         let ext = path.rsplit('.').next().unwrap_or("mov").to_lowercase();
         let item = Item {
@@ -784,20 +733,7 @@ fn fetch(app: &Arc<App>, t: &Take, r: &Recorder) {
         };
         let (key, to) = (item.id.clone(), app.takes.folder(&t.id).join(&item.file));
         app.takes.edit(&t.id, |t| t.items.push(item));
-        let pct = |p: u8| {
-            app.making.lock().unwrap().insert(key.clone(), p);
-        };
-        pct(0);
-        let mut last = 0;
-        let got = crate::gear::hyperdeck::bring(r, path, &to, &mut |n| {
-            let p = (n * 100 / (*size).max(1)).min(99) as u8;
-            if p != last {
-                last = p;
-                pct(p);
-            }
-            !*app.full.lock().unwrap() && !app.gone()
-        });
-        app.making.lock().unwrap().remove(&key);
+        let got = crate::gear::hyperdeck::bring(r, path, &to, &mut |_| !*app.full.lock().unwrap() && !app.gone());
         if let Err(e) = &got {
             let _ = std::fs::remove_file(&to);
             tracing::warn!("WARN {}: {e}", r.address);

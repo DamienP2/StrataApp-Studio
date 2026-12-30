@@ -1,14 +1,14 @@
-// L'écran de retour d'un studio (`/retour/<nom>`) : la personne qu'on essaie, le décompte, le programme, le prompteur.
-// `#prompteur` : le texte seul. `src/retour.rs` dessine l'essentiel pour une sortie du serveur.
+// L'écran de retour d'un studio (`/<studio>/retour`) : la personne qu'on essaie, le décompte, le programme.
+// `src/retour.rs` dessine l'essentiel pour une sortie du serveur.
 import './touch/touch.css';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { LookDoc, StudioSet } from './plateau/set';
 import { Room, emptySits, type Sit } from './Room';
 import { whyNot } from './api';
 import { connect } from './live';
-import type { Power, Redo, State, Tried, Wall } from './types';
-import { hm, now, setClock, useNow } from './util';
-import { Eye, again, asks, first, mmss, useAwake } from './guide/parts';
+import type { Power, Tried, Wall } from './types';
+import { hm, setClock, useNow } from './util';
+import { Eye, asks, first, mmss, useAwake } from './guide/parts';
 import { Meter } from './touch/kit';
 
 interface Seen {
@@ -20,12 +20,8 @@ interface Seen {
   off: boolean;
   test: { id: string; name: string; role: string; cam: string; shot: string | null; light: '' | 'dark' | 'bright' | null; state: Tried; other: string | null; page: string; remote: boolean; tall: boolean } | null;
   count: { at: number; live: boolean } | null;
-  redo: Redo | null;
-  hold: boolean;
   ended: number;
   next: string | null;
-  prompt: State['prompt'] | null;
-  script: string | null;
   zone: string | null;
   set: StudioSet;
   look: LookDoc[] | null;
@@ -33,56 +29,17 @@ interface Seen {
   seats: Sit[] | null;
 }
 
-/** Le texte défile seul ; la ligne à lire reste à la même hauteur. */
-function Reader({ text, p }: { text: string; p: State['prompt'] }) {
-  const box = useRef<HTMLDivElement>(null);
-  const cur = useRef(p);
-  cur.current = p;
-  const at = useRef(NaN);
-  useEffect(() => {
-    let r = 0;
-    const go = () => {
-      r = requestAnimationFrame(go);
-      const b = box.current;
-      if (!b) return;
-      const { pos, on, wpm, at: t } = cur.current;
-      const l = b.querySelectorAll<HTMLElement>('i');
-      const k = Math.max(0, Math.min(l.length, pos + (on ? ((now() - t) / 60000) * wpm : 0)));
-      const e = l[Math.min(l.length - 1, Math.floor(k))];
-      if (!e) return;
-      // D'un mot à l'autre, la ligne monte sans à-coup.
-      let [a, z] = [Math.floor(k), Math.floor(k)];
-      while (a > 0 && l[a - 1].offsetTop === e.offsetTop) a--;
-      while (z < l.length - 1 && l[z + 1].offsetTop === e.offsetTop) z++;
-      const to = e.offsetTop + ((k - a) / (z - a + 1)) * (l[z + 1] ? l[z + 1].offsetTop - e.offsetTop : e.offsetHeight);
-      at.current = Number.isNaN(at.current) || Math.abs(to - at.current) > innerHeight ? to : at.current + (to - at.current) * 0.12;
-      b.style.transform = `translateY(${-at.current}px)`;
-    };
-    r = requestAnimationFrame(go);
-    return () => cancelAnimationFrame(r);
-  }, [text]);
-  return <div className="rdr"><div ref={box}>{text.split(/\n/).map((x, i) => <p key={i}>{x.split(/\s+/).filter(Boolean).map((m, j) => <span key={j}><i>{m}</i> </span>)}</p>)}</div><em /></div>;
-}
-
-function Face({ s, code, only }: { s: Seen; code: string; only: boolean }) {
+function Face({ s, code }: { s: Seen; code: string }) {
   const t = useNow();
-  const text = s.script?.trim();
-  if (only) return <div className="ret only">{text && s.prompt ? <Reader text={text} p={s.prompt} /> : <div className="idle"><div><p>{s.studio}</p><h1>Prompteur</h1></div></div>}</div>;
   if (s.count && !(s.roll && s.count.at <= t)) {
     const n = Math.max(1, Math.ceil((s.count.at - t) / 1000));
     return <div className="ret cd1"><Eye id="pgm" soft /><b key={n}>{n}</b><p>Silence sur le plateau</p></div>;
   }
   if (s.roll) {
-    if (s.redo) {
-      const [a, b] = again(s.redo);
-      return <div className="ret say1"><Eye id="pgm" soft /><div><p>{a}</p><h1>{b}</h1></div></div>;
-    }
     const long = (s.when?.minutes ?? 0) * 60000;
     const run = t - s.roll.at;
     const left = long - run;
     const time = <div className="tl2"><span><i />{s.roll.live ? 'En direct' : 'Enregistrement'}</span><b className={long && left < 120_000 ? 'hot' : ''}>{mmss(long ? Math.abs(left) : run)}</b>{long > 0 && <small>{left < 0 ? 'de dépassement' : 'restantes'}</small>}</div>;
-    if (s.hold) return <div className="ret say1"><Eye id="pgm" soft /><div><h1>Pause</h1><p>On reprend dans un instant</p></div></div>;
-    if (text && s.prompt?.show) return <div className="ret"><Reader text={text} p={s.prompt} /><div className="pip"><Eye id="pgm" /></div>{time}</div>;
     return <div className="ret"><div className="full"><Eye id="pgm" big /></div>{time}</div>;
   }
   if (s.test) {
@@ -112,7 +69,6 @@ export function Screen({ code, room }: { code?: string; room?: string }) {
   const [door, setDoor] = useState(code ?? '');
   const [s, setS] = useState<Seen | null>(null);
   const [why, setWhy] = useState('');
-  const only = location.hash === '#prompteur';
   useAwake();
   useEffect(() => {
     let on = true;
@@ -153,5 +109,5 @@ export function Screen({ code, room }: { code?: string; room?: string }) {
     return () => void (on = false);
   }, [code, room]);
   useEffect(() => void (s && (document.title = `${s.studio}, retour`)), [s?.studio]);
-  return <>{s && <Face s={s} code={door} only={only} />}{why && <p className="lost1">{why}</p>}</>;
+  return <>{s && <Face s={s} code={door} />}{why && <p className="lost1">{why}</p>}</>;
 }

@@ -97,8 +97,6 @@ pub struct Place {
 pub struct Copy {
     pub server: String,
     pub dir: String,
-    /// Tout, pas seulement l'émission montée et les extraits.
-    pub all: bool,
 }
 
 /// Quelqu'un qui est déjà venu.
@@ -231,8 +229,6 @@ pub struct Show {
     pub to: BTreeMap<String, Vec<String>>,
     /// Le 9:16 est privilégié : les cadres et l'habillage tiennent dans sa bande, et il s'enregistre.
     pub tall: bool,
-    /// Ce que lit le prompteur.
-    pub script: String,
     /// Les sorties réseau du Core lancées avec le tournage.
     pub send: Vec<String>,
     pub copy: Copy,
@@ -265,7 +261,6 @@ impl Default for Show {
             noiso: vec![],
             to: BTreeMap::new(),
             tall: false,
-            script: String::new(),
             send: vec![],
             copy: Copy::default(),
             dress: Dress::default(),
@@ -273,9 +268,6 @@ impl Default for Show {
         }
     }
 }
-
-/// Le texte du prompteur, au plus (signes).
-pub const SCRIPT: usize = 60_000;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -289,7 +281,7 @@ pub struct Config {
     pub audio: String,
     /// Ceux qui sont déjà venus, les derniers d'abord.
     pub known: Vec<Known>,
-    /// Le code de l'écran de contrôle (`/ecran/<studio>-<code>`), et celui d'avant (`/e/<code>`), bon jusqu'au suivant.
+    /// Le code de l'écran de contrôle (`/<studio>/retour/<code>`), et celui d'avant (`/e/<code>`), bon jusqu'au suivant.
     pub door: String,
     pub screen: String,
     /// Le studio est allumé depuis (ms ; 0 : au repos).
@@ -345,7 +337,7 @@ impl Show {
         s.people.retain(|p| !p.remote);
         s.jingles.retain(|j| s.screens.values().any(|x| *x == j.id));
         s.dress.titles.clear();
-        (s.script, s.manual, s.quick) = (String::new(), false, false);
+        (s.manual, s.quick) = (false, false);
         s
     }
 

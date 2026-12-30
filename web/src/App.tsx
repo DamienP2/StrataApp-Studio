@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dropdown, StatusPill, TopBar, UserMenu, confirmDialog, nameTab, toast } from '@strata/ui';
 import { Clapperboard, Film, Power as PowerIcon, Settings, Video } from 'lucide-react';
-import { api, follow, report, setRoom } from './api';
+import { api, follow, nameRoom, report, setRoom } from './api';
 import { Soon, act } from './guide/Power';
-import { Review } from './guide/Review';
 import { connect } from './live';
 import { Prepare } from './Prepare';
 import { Setup } from './Setup';
@@ -15,7 +14,6 @@ const PAGES = [['preparer', 'Préparer', Clapperboard], ['enregistrements', 'Enr
 /** `''` : la régie, une autre page. */
 type Page = (typeof PAGES)[number][0] | '';
 const here = (): Page => PAGES.find((p) => p[0] === location.hash.slice(1))?.[0] ?? 'preparer';
-const toReview = () => location.hash.match(/^#relire=(\w+)$/)?.[1] ?? '';
 const Clock = () => <span className="clk">{hms(useNow())}</span>;
 const Since = ({ at }: { at: number }) => <span className="tcb">{clock(useNow() - at)}</span>;
 
@@ -27,7 +25,6 @@ export function App() {
   const [up, setUp] = useState(true);
   const [page, setPage] = useState<Page>(here);
   const [setup, setSetup] = useState(location.hash === '#reglages');
-  const [take, setTake] = useState(toReview);
   useEffect(() => {
     nameTab('strata-studio');
     let off = () => {};
@@ -38,6 +35,7 @@ export function App() {
         (m) => {
           if (!on) return;
           setRoom(m.studio);
+          nameRoom(m);
           setMe(m);
           connect();
           off = follow(setW, setUp);
@@ -46,7 +44,7 @@ export function App() {
       );
     ask();
     const back = () => setPanel();
-    const setPanel = () => (setPage(here()), setTake(toReview()), location.hash === '#reglages' && setSetup(true));
+    const setPanel = () => (setPage(here()), location.hash === '#reglages' && setSetup(true));
     addEventListener('hashchange', back);
     return () => ((on = false), off(), removeEventListener('hashchange', back));
   }, []);
@@ -85,10 +83,9 @@ export function App() {
   const switch1 = (z: number, c = '') => can('studio.power') && <button type="button" className={`${c} pw p-${mode}`} title={says} aria-label={says} disabled={!me?.airs || !!w?.roll || (mode !== 'off' && mode !== 'on')} onClick={() => void power()}><PowerIcon size={z} /></button>;
   const soon = w?.power.offAt ? <Soon at={w.power.offAt} may={!!me?.airs && can('studio.power')} /> : null;
   const user = me && <UserMenu name={me.user.display || me.user.name} role={me.user.admin ? 'Administrateur des serveurs' : undefined} onSignOut={() => (location.href = c ? `${c}?logout=1` : '/')} />;
-  const pick = (id: string) => void (location.href = `/s/${id}/${location.hash.startsWith('#relire') ? '' : location.hash}`);
+  const pick = (slug: string) => void (location.href = `/${slug}/regie${location.hash}`);
   // La tablette d'un studio n'en change pas.
-  const rooms = me && me.studios.length > 1 && (me.own && !me.user.admin ? <span className="stsel">{me.studios.find((s) => s.id === me.studio)?.name}</span> : <Dropdown className="stsel" title="Studio" value={me.studio} options={me.studios.map((s) => ({ value: s.id, label: s.name }))} onChange={pick} />);
-  if (take) return w && me && <div className="jr st-dark"><Review w={w} can={can} airs={me.airs} place={me.studios.find((s) => s.id === me.studio)?.name ?? 'Studio'} end={<>{rooms}<span className="clk"><Clock /></span>{user}</>} id={take} onClose={() => go('enregistrements')} /></div>;
+  const rooms = me && me.studios.length > 1 && (me.own && !me.user.admin ? <span className="stsel">{me.studios.find((s) => s.id === me.studio)?.name}</span> : <Dropdown className="stsel" title="Studio" value={me.studios.find((s) => s.id === me.studio)?.slug ?? ''} options={me.studios.map((s) => ({ value: s.slug, label: s.name }))} onChange={pick} />);
   return (
     <div className="ex amb">
       <TopBar

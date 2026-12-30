@@ -1,6 +1,6 @@
 // Ce que la tablette et la régie partagent : le studio, ce que je peux, et de quoi changer l'émission.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, follow, report, setRoom, whyNot } from '../api';
+import { api, follow, nameRoom, report, setRoom, whyNot } from '../api';
 import { connect } from '../live';
 import type { Me, Person, Right, Show, State } from '../types';
 import { setClock } from '../util';
@@ -20,6 +20,7 @@ export function useStudio(desk: boolean) {
     const ask = () => void api<Me>('GET', '/api/me').then((m) => {
       if (!on) return;
       setRoom(m.studio);
+      if (desk) nameRoom(m);
       setMe(m);
       connect();
       off = follow(setW, setUp, desk);

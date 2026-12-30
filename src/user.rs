@@ -48,8 +48,6 @@ pub const RUN: &str = "studio.run";
 pub const CUT: &str = "studio.cut";
 pub const PACE: &str = "studio.pace";
 pub const LISTEN: &str = "studio.listen";
-pub const REDO: &str = "studio.redo";
-pub const HOLD: &str = "studio.hold";
 pub const PEOPLE: &str = "studio.people";
 pub const INVITE: &str = "studio.invite";
 pub const RECORD: &str = "studio.record";
@@ -58,7 +56,6 @@ pub const DRESS: &str = "studio.dress";
 pub const SHOWS: &str = "studio.shows";
 pub const DROP: &str = "studio.shows.remove";
 pub const FILES: &str = "studio.files";
-pub const FINISH: &str = "studio.files.finish";
 pub const DOWNLOAD: &str = "studio.files.download";
 pub const EXPORT: &str = "studio.files.send";
 pub const REMOVE: &str = "studio.files.remove";
@@ -72,9 +69,9 @@ pub const LIGHTS: &str = "studio.lights";
 pub const JINGLES: &str = "studio.jingles";
 /// Envoyer un média sur un écran du plateau.
 pub const SCREENS: &str = "studio.screens";
-pub const RIGHTS: [&str; 26] = [
-    POWER, RUN, REDO, HOLD, CUT, SOURCES, JINGLE, SCREENS, GUESTS, LIGHTS, PACE, LISTEN, PEOPLE, INVITE, RECORD, SEND,
-    DRESS, JINGLES, SHOWS, DROP, FILES, FINISH, DOWNLOAD, EXPORT, REMOVE, SETUP,
+pub const RIGHTS: [&str; 23] = [
+    POWER, RUN, CUT, SOURCES, JINGLE, SCREENS, GUESTS, LIGHTS, PACE, LISTEN, PEOPLE, INVITE, RECORD, SEND, DRESS,
+    JINGLES, SHOWS, DROP, FILES, DOWNLOAD, EXPORT, REMOVE, SETUP,
 ];
 
 impl User {

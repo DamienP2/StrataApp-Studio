@@ -18,16 +18,16 @@ Rust (axum) + React (`web/`, @strata/ui). Textes et commits en français.
   quelqu'un sur le mélangeur ; `src/rig.rs` : le studio tel que le Core le règle.
 - `src/insert.rs` : les autres sources et les médias à l'antenne (ouverts d'avance, pour partir aussitôt) ; `src/walls.rs` : ceux des
   écrans du plateau ; `src/media.rs`, `src/mam.rs` : d'où ils viennent (page, serveurs, MOS du Core) ; `src/calls.rs` : les invités de Call.
-- `src/finish.rs`, `src/project.rs` : l'émission montée, le MP3, le projet de montage.
+- `src/finish.rs`, `src/project.rs` : le MP3, le projet de montage ; `takes::depot` : où tout part.
 - Verrous : ne jamais appeler `power::view`, `calls::view`… en tenant `guide`, `air` ou `power` : ils les prennent aussi.
 - `src/ptz.rs`, `src/sony.rs` : les caméras Sony (VISCA over IP, et leur page) ; `src/deck.rs` : les Stream Deck réseau (port 5343).
 - `src/retour.rs` : l'écran de retour en vidéo, dessiné avec `src/paint.rs` ; `web/src/Screens.tsx` est le même en page.
 - `src/user.rs` : un droit par geste, les mêmes que dans `strata-app.toml` (un essai compare).
 - `web/src/plateau/` : le plateau en 3D, copie de `web/src/settings/studios/plateau/` du Core (à changer là-bas d'abord) ;
   `web/src/Room.tsx` le remplit.
-- `web/src/main.tsx` choisit la page par l'adresse. `touch/` : le contrôle (`Control.tsx` enchaîne les pages ; `begin`,
+- `web/src/main.tsx` choisit la page par l'adresse (`/<studio>/control`, `/regie`, `/retour`). `touch/` : le contrôle (`Control.tsx` enchaîne les pages ; `begin`,
   `image`, `videos`, `dress`, `shoot` les dessinent, avec `kit.tsx`) et la régie (`Regie.tsx`). `Desk.tsx` : `Prepare`,
-  `Takes`, `Setup`, `guide/Review.tsx`, avec les styles de @strata/ui.
+  `Takes`, `Setup`, avec les styles de @strata/ui.
 
 ## Essais
 

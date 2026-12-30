@@ -1,4 +1,4 @@
-// La régie d'un studio (`/regie/<nom>`) : ce que fait l'IA, et tous les réglages de l'émission ouverte.
+// La régie d'un studio (`/<studio>/regie`) : ce que fait l'IA, et tous les réglages de l'émission ouverte.
 import { useEffect, useState, type ReactNode } from 'react';
 import { Check, CircleAlert, Clapperboard, Film, Hand, HardDrive, Lightbulb, LogIn, LogOut, Mic, Monitor, MonitorPlay, Phone, Power, Radio, Settings, SlidersHorizontal, Sparkles, Square, Tablet, Video, Volume2, VolumeX } from 'lucide-react';
 import { minutes, mmss } from '../guide/parts';
@@ -11,7 +11,7 @@ import { inputs, sign, useElements } from './dress';
 import { START, title } from './flow';
 import { giveCam, lampAt } from './image';
 import { ask, Asking, Band, C, called, cameras, cx, decksFor, first, flipDeck, flowName, flows, goesTo, holder, Img, Meter, mics, micKey, send, use, useShow, type Ctx, lampName } from './kit';
-import { Clips, Graphics, live, Moments, Over, Prompt, roll } from './shoot';
+import { Clips, Graphics, live, roll } from './shoot';
 import { useStudio } from './studio';
 
 const Sw = ({ on, t, tap, off }: { on: boolean; t: string; tap: () => void; off?: boolean }) => <button type="button" role="switch" aria-checked={on} aria-label={t} disabled={off} className={cx('sw', on && 'on')} onClick={tap}><i /></button>;
@@ -35,16 +35,15 @@ export function Regie() {
   return (
     <C.Provider value={ctx}>
       <div className="reg">
-        <header><span className="lg">{me.studios.length > 1 && !me.own ? <select aria-label="Studio" value={me.studio} onChange={(e) => void (location.href = `/s/${e.target.value}/`)}>{me.studios.map((y) => <option key={y.id} value={y.id}>{y.name}</option>)}</select> : <b>{base.place}</b>}<small>Régie</small></span>
+        <header><span className="lg">{me.studios.length > 1 && !me.own ? <select aria-label="Studio" value={me.studios.find((y) => y.id === me.studio)?.slug} onChange={(e) => void (location.href = `/${e.target.value}/regie`)}>{me.studios.map((y) => <option key={y.id} value={y.slug}>{y.name}</option>)}</select> : <b>{base.place}</b>}<small>Régie</small></span>
           <span className="em"><b>{s?.name || 'Aucune émission'}</b><small>{s && `${minutes(s.minutes)}, ${s.people.length} ${s.people.length > 1 ? 'personnes' : 'personne'}`}</small></span>
           <span className="wt">{tests && <><Tablet /><small>{w.guide.page ? title(w.guide.page) : 'Essai'}</small><b>{first(tests, s!.people.indexOf(tests))}</b></>}</span>
           <State1 />
           <nav className="lk1"><button type="button" className="ib" title="Préparer" aria-label="Préparer" onClick={() => page('preparer')}><Clapperboard /></button>{base.can('studio.files') && <button type="button" className="ib" title="Enregistrements" aria-label="Enregistrements" onClick={() => page('enregistrements')}><Film /></button>}{base.can('studio.setup') && <button type="button" className="ib" title="Réglages" aria-label="Réglages" onClick={() => page('reglages')}><Settings /></button>}
             <button type="button" className={cx('ib', mode === 'off' && 'dim1')} title={mode === 'off' ? 'Allumer le studio' : 'Éteindre le studio'} aria-label={mode === 'off' ? 'Allumer le studio' : 'Éteindre le studio'} disabled={!may || !!w.roll || !['on', 'off'].includes(mode)} onClick={() => (mode === 'off' ? act('on') : void off())}><Power /></button></nav></header>
-        <section className="lf"><div className="scr"><Img id="pgm" big />{s?.tall && <Band />}<span className="tag">{w.mixer ? `PGM, retour de ${w.mixer.kind === 'atem' ? 'l’ATEM' : 'vMix'}` : 'PGM'}</span>{s && w.roll && <Over />}</div><Meter id="pgm" n={60} /><Cams /><Ai /></section>
+        <section className="lf"><div className="scr"><Img id="pgm" big />{s?.tall && <Band />}<span className="tag">{w.mixer ? `PGM, retour de ${w.mixer.kind === 'atem' ? 'l’ATEM' : 'vMix'}` : 'PGM'}</span></div><Meter id="pgm" n={60} /><Cams /><Ai /></section>
         <section className="rt"><nav>{['Réalisation', 'Émission', 'Équipements', 'Enregistrement'].map((t, i) => <button key={t} type="button" className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{t}</button>)}</nav>
           <div className="bd">{tab === 2 ? <Gear /> : !s ? <p className="no">Aucune émission ouverte. Elle se crée au contrôle, ou dans Préparer.</p> : tab === 0 ? <Style /> : tab === 1 ? <Doc /> : <Rec />}</div>
-          {s && w.roll && <Moments />}
           {s && (w.roll ? <button type="button" className="stop" disabled={!me.airs || !base.can('studio.run')} onClick={() => void ask({ t: 'Terminer l’émission ?', s: 'Les enregistrements et le direct s’arrêtent.', yes: 'Terminer' }).then((ok) => ok && send('POST', '/api/run', { on: false }))}><Square fill="currentColor" />Terminer l’émission</button>
             : w.guide.count ? <button type="button" className="stop" onClick={() => void send('DELETE', '/api/guide/count')}>Annuler le départ</button>
             : <button type="button" className="stop" disabled={!me.airs || !base.can('studio.run') || !w.cams?.length || w.disk.full} onClick={() => void roll(live(w).length > 0)}><i className="rd1" />Enregistrer</button>)}</section>
@@ -113,8 +112,7 @@ function Doc() {
     {w.walls.length > 0 && <><h4>Écrans du plateau</h4>{w.walls.map((x) => { const l = s.jingles.filter((j) => j.video && !j.clip); return <Row key={x.id} i={<MonitorPlay />} t={x.name} s={x.on && !x.on.rest ? x.on.name : undefined}><Sel t={x.name} off={!can('studio.jingles')} v={s.screens[x.id] ?? ''} l={[['', 'Fond du studio'], ...l.map((j): [string, string] => [j.id, j.name]), ['black', 'Éteint']]} on={(v) => { const { [x.id]: _, ...rest } = s.screens; void put({ screens: v ? { ...rest, [x.id]: v } : rest }); }} /></Row>; })}</>}
     <h4>Habillage</h4><Row t="Graphics" s={d.on ? (d.hand ? 'Vous l’affichez' : 'L’IA l’affiche') : 'Aucun'}>{d.on && inputs(w).length > 1 && <Sel t="Habillage" v={d.input} l={inputs(w).map((i) => [i.id, called(w, i.id)])} on={(v) => void put({ dress: { ...d, input: v } })} />}<Sw t="Habillage" on={d.on} off={!can('studio.dress') || !inputs(w).length} tap={() => void put({ dress: { ...d, on: !d.on, input: d.input || inputs(w)[0]?.id || '' } })} /></Row>
     {d.on && <><Row t="Affiché par l’IA" s="Le nom de qui parle, le titre annoncé"><Sw t="Affiché par l’IA" on={!d.hand} off={!can('studio.dress')} tap={() => void put({ dress: { ...d, hand: !d.hand } })} /></Row>{items.map((e) => { const I = sign(e); const on = e.kind === 'name' ? d.names && d.item === e.id : d.items.includes(e.id); return <Row key={e.id} i={<I />} t={e.name}><Sw t={e.name} on={on} off={!can('studio.dress')} tap={() => void put({ dress: e.kind === 'name' ? { ...d, names: !on, item: e.id } : { ...d, items: on ? d.items.filter((y) => y !== e.id) : [...d.items, e.id], ...(e.kind === 'title' ? { title: on ? '' : e.id } : {}) } })} /></Row>; })}{airs && <Graphics c="gx g1" />}</>}
-    <h4>Image</h4><Row t="Privilégier le 9:16"><Sw t="Privilégier le 9:16" on={s.tall} off={!can('studio.record') || !!w.roll} tap={() => void put({ tall: !s.tall })} /></Row>
-    {s.script.trim() && <><h4>Prompteur</h4><Prompt /></>}</>;
+    <h4>Image</h4><Row t="Privilégier le 9:16"><Sw t="Privilégier le 9:16" on={s.tall} off={!can('studio.record') || !!w.roll} tap={() => void put({ tall: !s.tall })} /></Row></>;
 }
 function Gear() {
   const { w } = use();
@@ -145,6 +143,6 @@ function Rec() {
     {iso && (w.cams ?? []).map((c) => <Row key={c} t={`ISO ${called(w, c)}`}><Sw t={`ISO ${called(w, c)}`} on={!s.noiso.includes(c)} off={!ok} tap={() => void put({ noiso: s.noiso.includes(c) ? s.noiso.filter((x) => x !== c) : [...s.noiso, c] })} /></Row>)}
     <h4>Enregistreurs</h4>{flows(w, s).map((f) => { const on = goesTo(w, s, f); return <Row key={f} t={flowName(w, f)} c="wr"><div className="mul">{decksFor(w, f).map((k) => <button key={k.id} type="button" disabled={!ok} aria-pressed={on.includes(k.id)} className={on.includes(k.id) ? 'on' : ''} onClick={() => { const b = flipDeck(w, s, f, k.id); if (b) void put(b); }}>{k.name}</button>)}</div></Row>; })}
     {files.length > 0 && <><h4>En cours</h4>{files.map((f) => <Row key={f.name} t={f.name} s={f.error || (f.lost ? `${f.lost} images manquantes` : undefined)}>{f.ok && !f.lost ? <Check className="gn" /> : <CircleAlert className="or" />}</Row>)}</>}
-    <h4>Ensuite</h4><Row i={<HardDrive />} t="Envoyer sur"><Sel t="Envoyer sur" off={!can('studio.files.send')} v={s.copy.server} l={[['', w.store?.name ?? 'Serveur Strata'], ...w.servers.map((x): [string, string] => [x.id, x.name])]} on={(v) => void put({ copy: { ...s.copy, server: v, all: true } })} /></Row>
+    <h4>Ensuite</h4><Row i={<HardDrive />} t="Envoyer sur"><Sel t="Envoyer sur" off={!can('studio.files.send')} v={s.copy.server} l={[['', w.store?.name ?? 'Serveur Strata'], ...w.servers.map((x): [string, string] => [x.id, x.name])]} on={(v) => void put({ copy: { ...s.copy, server: v } })} /></Row>
     <h4>Direct</h4>{casts.length ? casts.map((o) => <Row key={o.id} i={<Radio />} t={o.name} s={o.on && w.roll ? 'En cours' : undefined}><Sw t={o.name} on={s.send.includes(o.id)} off={!can('studio.broadcast') || !!w.roll} tap={() => void put({ send: s.send.includes(o.id) ? s.send.filter((x) => x !== o.id) : [...s.send, o.id] })} /></Row>) : <p className="no">Aucune destination reliée à ce studio dans le Routage.</p>}</>;
 }

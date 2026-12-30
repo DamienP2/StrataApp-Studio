@@ -1,7 +1,7 @@
 // Les enregistrements : chaque tournage, ses fichiers ; lire, télécharger, envoyer vers un serveur, supprimer.
 import { useEffect, useRef, useState } from 'react';
 import { Dropdown, Modal, confirmDialog } from '@strata/ui';
-import { AudioLines, Download, Film, Play, Scissors, Send, Trash2, TriangleAlert } from 'lucide-react';
+import { AudioLines, Download, Film, Play, Send, Trash2, TriangleAlert } from 'lucide-react';
 import { api, here, report, said } from './api';
 import type { Props } from './App';
 import { Box } from './bits';
@@ -53,11 +53,10 @@ export function Takes({ w, can }: Props) {
     <>
       <main className="stm pre">
         <div className="hd2"><h1>{title(t)}</h1><span className="muted">{day(t.at)}, {hm(t.at)} · {clock((t.end || now()) - t.at)} · {t.by}</span><span className="sp" />
-          {t.guided && t.end > 0 && can('studio.files.finish') && <button type="button" className={`btn ${t.made.state ? '' : 'pri'}`} onClick={() => (history.replaceState(null, '', `${location.pathname}#relire=${t.id}`), dispatchEvent(new HashChangeEvent('hashchange')))}><Scissors size={14} />{t.made.state === 'ok' ? 'Revoir le montage' : 'Relire et valider'}</button>}
           {can('studio.files.send') && w.servers.length > 0 && ready.length > 0 && <button type="button" className="btn" onClick={() => setSend(ready)}><Send size={14} />Tout envoyer</button>}
           {can('studio.files.remove') && t.end > 0 && <button type="button" className="btn sq" title="Supprimer" aria-label="Supprimer" onClick={() => void drop()}><Trash2 size={15} /></button>}
         </div>
-        <div className="ply">{cur ? plays ? /\.mp4$/.test(cur.file) ? <video key={cur.id} src={url(cur, 'play')} controls preload="metadata" className={['vertical', 'extract'].includes(cur.kind) ? 'tall' : ''} /> : <div className="snd"><AudioLines size={40} /><b>{cur.name}</b><audio key={cur.id} src={url(cur, 'play')} controls /></div> : <p className="muted">Ce format ne se lit pas dans la page</p> : <p className="muted">{t.end ? 'Rien à lire' : 'Tournage en cours'}</p>}</div>
+        <div className="ply">{cur ? plays ? /\.mp4$/.test(cur.file) ? <video key={cur.id} src={url(cur, 'play')} controls preload="metadata" className={cur.kind === 'vertical' ? 'tall' : ''} /> : <div className="snd"><AudioLines size={40} /><b>{cur.name}</b><audio key={cur.id} src={url(cur, 'play')} controls /></div> : <p className="muted">Ce format ne se lit pas dans la page</p> : <p className="muted">{t.end ? 'Rien à lire' : 'Tournage en cours'}</p>}</div>
         <Box c="fls">
           {t.items.map((i) => (
             <div key={i.id} className={i.id === cur?.id ? 'on' : ''}>

@@ -1,4 +1,4 @@
-//! Écrire la question à reprendre : le modèle de parole choisi dans le Core (besoin `studio.speech`), sur ce serveur,
+//! Écrire ce qui se dit : le modèle de parole choisi dans le Core (besoin `studio.speech`), sur ce serveur,
 //! sans rien envoyer ailleurs. Chargé au lancement d'un tournage, rendu un peu après sa fin. Sans modèle, Studio dit
 //! seulement de reprendre à la dernière question.
 use std::{
@@ -404,45 +404,9 @@ impl Ear {
     }
 }
 
-/// De quoi relire une question : les derniers mots, une ou deux phrases, pas tout un discours.
-pub fn short(t: &str) -> String {
-    const FIT: usize = 140;
-    let mut l: Vec<&str> = t.split_inclusive(['.', '?', '!', '…']).map(str::trim).filter(|s| !s.is_empty()).collect();
-    // Après la question, un mot en l'air (« Karim. ») ne compte pas.
-    if let Some(q) = l.iter().rposition(|s| s.ends_with('?')) {
-        l.truncate(q + 1);
-    }
-    let mut out = String::new();
-    while let Some(s) = l.pop() {
-        let long = out.chars().count() + s.chars().count() + 1;
-        if !out.is_empty() && long > FIT {
-            break;
-        }
-        out = if out.is_empty() { s.into() } else { format!("{s} {out}") };
-    }
-    let n = out.chars().count();
-    if n > FIT + 40 {
-        let cut: String = out.chars().skip(n - FIT).collect();
-        out = format!("… {}", cut.split_once(' ').map_or(cut.as_str(), |x| x.1));
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_question_is_kept_short() {
-        assert_eq!(
-            short("Bonjour à tous. Karim, cette loi change-t-elle quelque chose ? Karim."),
-            "Bonjour à tous. Karim, cette loi change-t-elle quelque chose ?"
-        );
-        let long = format!("{} Et vous ?", "Une phrase qui dure assez longtemps pour ne pas tenir. ".repeat(5));
-        assert!(short(&long).ends_with("Et vous ?") && short(&long).chars().count() <= 141);
-        assert!(short(&"mot ".repeat(100)).starts_with("… mot"));
-        assert_eq!(short(""), "");
-    }
 
     #[test]
     fn a_model_that_stutters_is_not_believed() {

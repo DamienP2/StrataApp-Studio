@@ -1,4 +1,4 @@
-//! L'écran de contrôle (`/ecran/<studio>-<code>`) : sans session, à une adresse qui ne se devine pas. Il ne montre que ce que le
+//! L'écran de contrôle (`/<studio>/retour/<code>`) : sans session, à une adresse qui ne se devine pas. Il ne montre que ce que le
 //! plateau voit déjà : le retour, l'essai, le décompte, la question à reprendre, le temps restant.
 use std::sync::{atomic::Ordering, Arc};
 
@@ -11,7 +11,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-use crate::{blocking, day, dests, guide, hub::Hub, live, model::Show, now_ms, power, prompt, walls, ApiResult, App};
+use crate::{blocking, day, dests, guide, hub::Hub, live, model::Show, now_ms, power, walls, ApiResult, App};
 
 pub fn routes() -> Router<Arc<Hub>> {
     Router::new()
@@ -121,10 +121,8 @@ pub fn view(app: &App) -> Value {
         "when": s.map(|s| times(app, s)),
         "roll": roll,
         "test": test,
-        "count": g["count"], "redo": g["redo"], "hold": g["hold"], "ended": g["ended"],
+        "count": g["count"], "ended": g["ended"],
         "next": s.and_then(|s| next(app, s)),
-        "prompt": prompt::view(app),
-        "script": s.map(|s| &s.script),
         "zone": app.zone.read().unwrap().iana_name(),
         "set": set(app),
         "look": look(app),

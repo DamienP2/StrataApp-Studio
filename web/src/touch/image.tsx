@@ -1,4 +1,4 @@
-// L'image et le son : la lumière, la caméra, le cadre et le micro de chacun, la liaison à distance, le prompteur.
+// L'image et le son : la lumière, la caméra, le cadre et le micro de chacun, la liaison à distance.
 import { useEffect, useRef, useState } from 'react';
 import { Check, Globe, Move, Power, ScanFace, Video, Volume2, Wifi, ZoomIn, ZoomOut } from 'lucide-react';
 import { api, report } from '../api';
@@ -137,15 +137,4 @@ export function Far({ i }: { i: number }) {
     ['Connexion', g ? 'En ligne' : '', !!g, <Wifi key="c" />],
   ] as const;
   return <Page t={g ? `${nm} est en ligne` : `On attend ${nm}`} next={g ? 'Continuer' : 'Continuer sans attendre'} c="cam"><div className={cx('big', !g && 'wait')}>{g ? <Img key={p.cam} id={p.cam} big /> : <span className="pulse"><Globe strokeWidth={1.4} /></span>}<span className="tag"><Globe />À distance</span></div><div className="side ch">{L.map(([n, x, ok, ic]) => <div key={n} className={ok ? 'ok' : x ? 'now' : ''}>{ic}<span><b>{n}</b><small>{x || 'En attente'}</small></span><em><Check strokeWidth={3} /></em></div>)}<Meter id={`~${p.id}`} n={22} /></div></Page>;
-}
-
-/* — Le prompteur — */
-/** Un texte à lire pendant le tournage : sur l'écran de retour, à la vitesse choisie. */
-export function Prompter() {
-  const { w, s, can, next, put } = useShow();
-  const [v, setV] = useState(s.script);
-  const words = v.trim() ? v.trim().split(/\s+/).length : 0;
-  const sec = Math.round((words / Math.max(60, w.prompt.wpm || 150)) * 60);
-  const save = () => (v === s.script ? next() : void put({ script: v }).then((ok) => ok && next()));
-  return <Page t="Un texte à lire ?" s="Il défile sur l’écran de retour pendant le tournage." next={words ? 'Continuer' : 'Sans prompteur'} on={save} c="prt"><textarea className="script" value={v} maxLength={40000} readOnly={!can('studio.people')} placeholder="Collez ou tapez votre texte" aria-label="Texte du prompteur" onChange={(e) => setV(e.target.value)} /><p className="ctr">{words ? `${words} ${words > 1 ? 'mots' : 'mot'}, environ ${Math.floor(sec / 60)} min ${String(sec % 60).padStart(2, '0')}` : ' '}</p></Page>;
 }

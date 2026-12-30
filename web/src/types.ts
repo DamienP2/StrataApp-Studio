@@ -1,9 +1,9 @@
 import type { LookDoc, StudioSet } from './plateau/set';
 
-export type Right = `studio.${'power' | 'computer' | 'jingle' | 'screens' | 'guests' | 'lights' | 'jingles' | 'run' | 'redo' | 'hold' | 'cut' | 'pace' | 'listen' | 'people' | 'invite' | 'record' | 'broadcast' | 'dress' | 'shows' | 'shows.remove' | 'files' | 'files.finish' | 'files.download' | 'files.send' | 'files.remove' | 'setup'}`;
+export type Right = `studio.${'power' | 'computer' | 'jingle' | 'screens' | 'guests' | 'lights' | 'jingles' | 'run' | 'cut' | 'pace' | 'listen' | 'people' | 'invite' | 'record' | 'broadcast' | 'dress' | 'shows' | 'shows.remove' | 'files' | 'files.finish' | 'files.download' | 'files.send' | 'files.remove' | 'setup'}`;
 export interface Me { user: { id: string; name: string; display: string; admin: boolean }; rights: Right[]; airs: boolean; version: string; cockpit: string | null; studio: string; studios: Studio[]; own: boolean; /** L'adresse de son écran de retour. */ door: string }
 /** Un studio réglé dans le Core. */
-export interface Studio { id: string; number: number; name: string }
+export interface Studio { id: string; number: number; name: string; /** Son nom dans les adresses. */ slug: string }
 export interface Input { id: string; name: string; video: boolean; audio: boolean; ok: boolean; app: string | null; /** Motorisée, et elle répond. */ moves: boolean; /** `source` : un ordinateur, un lecteur… ; `return` : un retour du mélangeur. */ kind: 'camera' | 'call' | 'dress' | 'return' | 'source'; /** La caméra sait suivre quelqu'un seule. */ follows: boolean; channels: number; /** Sa réponse ; null : rien de demandé, ou pas encore de réponse. */ follow: boolean | null }
 export type Kind = 'jingle' | 'in' | 'off' | 'back' | 'image';
 /** Un média : une vidéo, un son, une image (`still`). */
@@ -28,7 +28,7 @@ export interface Dress { input: string; on: boolean; names: boolean; item: strin
 /** Un élément de Graphics. */
 export interface Element1 { id: string; name: string; kind: 'name' | 'title' | 'plain' }
 export type Pace = 'calm' | 'normal' | 'fast';
-export interface Show { id: string; name: string; last: number; people: Person[]; free: Place[]; quick: boolean; minutes: number; copy: { server: string; dir: string; all: boolean }; off: string[]; rare: string[]; /** Ses autres sources, et comment elles se montrent. */ sources: Record<string, How>; jingles: Jingle[]; screens: Record<string, string>; lights: string; sound: string; pace: Pace; manual: boolean; record: string[]; noiso: string[]; to: Record<string, string[]>; tall: boolean; script: string; levels: Record<string, number>; send: string[]; dress: Dress }
+export interface Show { id: string; name: string; last: number; people: Person[]; free: Place[]; quick: boolean; minutes: number; copy: { server: string; dir: string }; off: string[]; rare: string[]; /** Ses autres sources, et comment elles se montrent. */ sources: Record<string, How>; jingles: Jingle[]; screens: Record<string, string>; lights: string; sound: string; pace: Pace; manual: boolean; record: string[]; noiso: string[]; to: Record<string, string[]>; tall: boolean; levels: Record<string, number>; send: string[]; dress: Dress }
 export interface Output { id: string; name: string; channel: string; kind: string; cast: boolean; enabled: boolean; on: boolean; status: unknown }
 export interface Choice { id: string; name: string; summary?: string }
 export interface State {
@@ -48,7 +48,6 @@ export interface State {
   loads: Record<string, string> | null;
   ears: boolean;
   elements: Record<string, string>;
-  prompt: { show: boolean; on: boolean; wpm: number; pos: number; at: number };
   store: { name: string; dir: string } | null;
   inputs: Input[];
   /** Les places à table. */
@@ -57,24 +56,20 @@ export interface State {
   show: Show | null;
   cams: string[] | null;
   air: { cam: string; since: number; why: string; voices: string[] | null; next: { cam: string; why: string } | null; speaker: string | null; log: { at: number; cam: string; why: string; hand: boolean }[]; talk: Record<string, [number, number][] | null> | null };
-  roll: { id: string; zero: number; live: boolean; guided: boolean; marks: { kind: string; from: number }[]; at: number; show: string; by: string; files: { name: string; kind: string; ok: boolean; error: string; lost: number }[] } | null;
+  roll: { id: string; zero: number; live: boolean; at: number; show: string; by: string; files: { name: string; kind: string; ok: boolean; error: string; lost: number }[] } | null;
   outputs: Output[];
   programme: { format: string | null; alive: boolean };
   disk: { full: boolean; hours: number | null; busy: boolean };
   setup: { video: string | null; audio: string | null; videos: Choice[]; audios: Choice[]; vertical: boolean };
   servers: Choice[];
   told: [number, string][];
-  guide: { who: string; page: string; tests: Record<string, { state: Tried; other: string }>; count: { at: number; live: boolean } | null; redo: Redo | null; hold: boolean; ended: number };
+  guide: { who: string; page: string; tests: Record<string, { state: Tried; other: string }>; count: { at: number; live: boolean } | null; ended: number };
   next: string | null;
   day: Plan[];
   known: { name: string; role: string; at: number }[];
   casts: string[] | null;
-  review: { id: string; name: string; show: string; at: number; end: number; ready: boolean; state: '' | 'busy' | 'ok' | 'error'; error: string; progress: number | null }[];
   zone: string | null;
 }
 export type Tried = 'wait' | 'ok' | 'low' | 'loud' | 'other' | 'mute' | 'dark';
-/** La reprise en cours ; `text` : la question (null : pas encore lue, vide : pas comprise). */
-export interface Redo { who: string; question: boolean; text: string | null }
-export interface Mark { id: string; kind: 'redo' | 'good' | 'hold'; from: number; to: number; on: boolean; who: string; question: boolean; text: string }
 export interface File { id: string; name: string; kind: string; file: string; size: number; busy: boolean; error: string; lost: number; sent: { server: string; name: string; state: string; error: string }[] }
-export interface Take { id: string; name: string; at: number; end: number; by: string; items: File[]; show: string; marks: Mark[]; guided: boolean; made: { state: string; error: string } }
+export interface Take { id: string; name: string; at: number; end: number; by: string; items: File[]; show: string; /** Tout est rangé. */ done: boolean }

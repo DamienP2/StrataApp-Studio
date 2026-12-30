@@ -1,6 +1,6 @@
 // L'enregistrement puis le tournage : quoi, où, qui réalise ; le départ, l'antenne, la fin, les fichiers.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Check, Clapperboard, FastForward, Globe, Hand, HardDrive, Layers, Lightbulb, Lock, Pause, Play, Plus, Power, Radio, RectangleVertical, Rewind, RotateCcw, ScrollText, Server, Sparkles, Square, Star, Timer, Users, Video, X } from 'lucide-react';
+import { ArrowLeft, Check, Clapperboard, Globe, Hand, HardDrive, Layers, Lightbulb, Lock, Play, Plus, Power, Radio, RectangleVertical, Server, Sparkles, Star, Square, Timer, Users, Video, X } from 'lucide-react';
 import { api, report } from '../api';
 import { remains, useBeat } from '../Media';
 import type { Element1, State, Take } from '../types';
@@ -31,7 +31,7 @@ export function Decks() {
 }
 export function Send() {
   const { w, s, put, next } = useShow();
-  const pick = (server: string) => void put({ copy: { ...s.copy, server, all: true } }).then((ok) => ok && next());
+  const pick = (server: string) => void put({ copy: { ...s.copy, server } }).then((ok) => ok && next());
   return <Page t="Où envoyer les fichiers ?" s="Une fois l’émission terminée." none c="mid"><div className="wh sv">{w.servers.map((x) => <Tile key={x.id} on={s.copy.server === x.id} tap={() => pick(x.id)}><span className="ic"><Server /></span><b>{x.name}</b></Tile>)}<Tile on={!s.copy.server} tap={() => pick('')}><span className="ic"><HardDrive /></span><b>{w.store ? w.store.name : 'Serveur Strata'}</b><small>{w.store ? 'Celui du studio' : 'Ils restent là où ils sont enregistrés'}</small></Tile></div></Page>;
 }
 export function By() {
@@ -76,13 +76,11 @@ export function Ready() {
   const clips = s.jingles.filter((j) => j.kind !== 'back');
   const at = Math.max(0, s.people.findIndex((p) => !p.remote));
   const casts1 = live(w);
-  const words = s.script.trim() ? s.script.trim().split(/\s+/).length : 0;
   const L: [string, ReactNode, string, string][] = [
     ['Durée', <Timer key="1" />, minutes(s.minutes), 'duree'], ['Format', <RectangleVertical key="9" />, s.tall ? '9:16 privilégié' : '16:9', 'format'],
     ['Personnes', <Users key="2" />, s.people.map(first).join(', '), 'combien'],
     ...(w.lights?.scenes.length ? [['Lumière', <Lightbulb key="3" />, `${w.lights.scenes.find((x) => x.id === (s.lights || w.lights?.on))?.name ?? 'Telle quelle'}${Object.keys(s.levels).length ? ', modifiée' : ''}`, 'ambiance'] as [string, ReactNode, string, string]] : []),
     ['Images', <Video key="4" />, `${near} ${near > 1 ? 'gros plans' : 'gros plan'}, ${wide} ${wide > 1 ? 'larges' : 'large'}`, cameras(w).length ? `camera-${at}` : 'places'],
-    ['Prompteur', <ScrollText key="11" />, words ? `${words} mots` : 'Aucun texte', 'prompteur'],
     ['Vidéos', <Clapperboard key="5" />, clips.map((c) => c.name).join(', ') || 'Aucune', 'videos'],
     ['Enregistrement', <HardDrive key="6" />, [...l.filter((f) => ['pgm', 'clean'].includes(f)).map((f) => flowName(w, f)), ...(iso ? [`${iso} ISO`] : [])].join(', '), 'flux'],
     ['Habillage', <Layers key="10" />, s.dress.on ? called(w, s.dress.input) || 'Oui' : 'Aucun', 'habillage'],
@@ -135,31 +133,6 @@ export function Graphics({ c = 'gx' }: { c?: string }) {
     return <button key={e.id} type="button" aria-pressed={on} className={on ? 'on' : ''} disabled={!airs || !can('studio.dress') || (e.kind === 'name' && !on && !who)} onClick={tap}><I />{e.kind === 'name' ? 'Nom' : e.kind === 'title' ? 'Titre' : e.name}</button>;
   })}</div>;
 }
-/** Le prompteur : montré, qui défile, plus vite, moins vite. */
-export function Prompt() {
-  const { w, s, can } = useShow();
-  const p = w.prompt;
-  if (!s.script.trim() || !can('studio.people')) return null;
-  const go = (b: object) => void send('POST', '/api/prompt', b);
-  return <div className="prm"><button type="button" className={p.show ? 'on' : ''} title="Prompteur" aria-label="Montrer le prompteur" aria-pressed={p.show} onClick={() => go({ show: !p.show })}><ScrollText /></button><button type="button" aria-label="Reculer" disabled={!p.show} onClick={() => go({ by: -12 })}><Rewind /></button><button type="button" className={p.on ? 'on' : ''} aria-label={p.on ? 'Arrêter le texte' : 'Faire défiler'} disabled={!p.show} onClick={() => go({ on: !p.on })}>{p.on ? <Pause /> : <Play />}</button><button type="button" aria-label="Avancer" disabled={!p.show} onClick={() => go({ by: 12 })}><FastForward /></button><button type="button" aria-label="Moins vite" disabled={!p.show} onClick={() => go({ wpm: Math.max(60, p.wpm - 10) })}>−</button><small>{p.wpm}</small><button type="button" aria-label="Plus vite" disabled={!p.show} onClick={() => go({ wpm: Math.min(300, p.wpm + 10) })}>+</button></div>;
-}
-/** Refaire, garder un bon moment, faire une pause. */
-export function Moments() {
-  const { airs, can } = use();
-  const [hit, setHit] = useState(false);
-  const good = () => void send('POST', '/api/guide/mark', { kind: 'good' }).then((ok) => { if (ok) { setHit(true); setTimeout(() => setHit(false), 1400); } });
-  const may = airs && can('studio.redo');
-  return <div className="qk" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}><button type="button" disabled={!may} onClick={() => void send('POST', '/api/guide/mark', { kind: 'redo' })}><RotateCcw />On la refait</button><button type="button" className={hit ? 'on' : ''} disabled={!may} onClick={good}>{hit ? <Check /> : <Star />}{hit ? 'Noté' : 'Bon moment'}</button><button type="button" disabled={!airs || !can('studio.hold')} onClick={() => void send('POST', '/api/guide/hold', { on: true })}><Pause />Pause</button></div>;
-}
-/** Ce qui se passe par-dessus le tournage : on refait, ou on attend. */
-export function Over() {
-  const { w, s } = useShow();
-  const { redo, hold } = w.guide;
-  if (hold) return <div className="ovr"><h1>Pause</h1><p>{w.roll?.live ? 'L’image d’attente est à l’antenne' : 'Ce passage sera coupé au montage'}</p><button type="button" className="go" onClick={() => void send('POST', '/api/guide/hold', { on: false })}>Reprendre<Play /></button></div>;
-  if (!redo) return null;
-  const p = s.people.find((x) => x.id === redo.who);
-  return <div className="ovr"><p>{p ? `On reprend, à ${first(p, s.people.indexOf(p))}` : 'On reprend'}</p><h1>{redo.text ? `« ${redo.text} »` : redo.question ? 'Reposez la question' : 'Reprenez votre phrase'}</h1><button type="button" onClick={() => void send('DELETE', '/api/guide/redo')}>Annuler</button></div>;
-}
 /** Qui réalise : une seule touche, dans les deux sens. */
 export function Mode() {
   const { w, s, put, airs, can } = useShow();
@@ -188,8 +161,8 @@ export function Clock() {
 export function Air({ stop }: { stop: () => void }) {
   const { w, s, airs, can } = useShow();
   const from = w.mixer ? (w.mixer.kind === 'atem' ? 'PGM, retour de l’ATEM' : 'PGM, retour de vMix') : 'PGM';
-  return <main className="air"><section className="pgm"><div className="scr"><Img id="pgm" big />{s.tall && <Band />}<span className="tag">{from}</span><Over /></div><Meter id="pgm" n={48} /></section>
-    <aside><Clock /><Mode /><Clips /><Graphics /><Prompt /><Moments /><button type="button" className="stop" disabled={!airs || !can('studio.run')} onClick={stop}><Square fill="currentColor" />Terminer</button></aside>
+  return <main className="air"><section className="pgm"><div className="scr"><Img id="pgm" big />{s.tall && <Band />}<span className="tag">{from}</span></div><Meter id="pgm" n={48} /></section>
+    <aside><Clock /><Mode /><Clips /><Graphics /><button type="button" className="stop" disabled={!airs || !can('studio.run')} onClick={stop}><Square fill="currentColor" />Terminer</button></aside>
     <nav><small>Demander un plan</small><Shots /></nav></main>;
 }
 export function Stop({ no }: { no: () => void }) {
@@ -214,32 +187,23 @@ function useTake(id: string) {
   return t;
 }
 export function Files({ id }: { id: string }) {
-  const { w, s, can } = use();
+  const { w, s } = use();
   const t = useTake(id);
-  const r = w.review.find((x) => x.id === id);
-  const asked = useRef(false);
-  // L'émission est bien fermée : on la monte, puis elle part où elle doit.
-  useEffect(() => {
-    if (!r?.ready || r.state || asked.current || !can('studio.files.finish')) return;
-    asked.current = true;
-    void send('POST', `/api/takes/${id}/finish`);
-  }, [r?.ready, r?.state]);
   const l = t?.items ?? [];
   const to = s?.copy.server ? w.servers.find((x) => x.id === s.copy.server)?.name : w.store?.name;
-  const made = r?.state ?? '';
   const row = (i: Take['items'][number]) => {
     const g = i.sent[i.sent.length - 1];
     if (i.error) return { k: 'ko', v: 0, t: 'À vérifier' };
     if (i.busy || !i.size) return { k: '', v: 15, t: 'Fermeture' };
     if (g?.state === 'error') return { k: 'ko', v: 60, t: 'Envoi refusé' };
     if (g?.state === 'wait') return { k: '', v: 70, t: 'Envoi' };
-    if (!g && to && made !== 'ok') return { k: '', v: 40, t: 'Vérifié' };
+    if (!g && to && !t?.done) return { k: '', v: 40, t: 'Vérifié' };
     return { k: 'ok', v: 100, t: g ? 'Arrivé' : 'Prêt' };
   };
   const st = l.map(row);
-  const bad = st.some((x) => x.k === 'ko') || made === 'error';
-  const end = l.length > 0 && st.every((x) => x.k) && (made === 'ok' || made === 'error' || !can('studio.files.finish'));
-  return <Page t={!end ? 'On range les fichiers' : bad ? 'Des fichiers sont à vérifier' : 'Tous les fichiers sont arrivés'} s={made === 'busy' ? `Montage de l’émission${r?.progress ? `, ${Math.round(r.progress * (r.progress > 1 ? 1 : 100))} %` : ''}` : bad ? 'Ils restent dans les enregistrements de la régie.' : to ? `Vérifiés, puis envoyés sur ${to}. Vous pouvez quitter le plateau.` : 'Vérifiés un par un. Vous pouvez quitter le plateau.'} c="fl"><div className={cx('fls', l.length > 4 && 'two')}>{l.map((i, k) => <div key={i.id} className={st[k].k}><b>{i.name}<small>{i.file.split('.').pop()!.toUpperCase()}</small></b><span className="br"><i style={{ width: `${st[k].v}%` }} /></span><small>{st[k].t}</small><em><Check strokeWidth={3} /></em></div>)}</div></Page>;
+  const bad = st.some((x) => x.k === 'ko');
+  const end = !!t?.done && st.every((x) => x.k);
+  return <Page t={!end ? 'On range les fichiers' : bad ? 'Des fichiers sont à vérifier' : 'Tous les fichiers sont arrivés'} s={bad ? 'Ils restent dans les enregistrements de la régie.' : to ? `Tout part ensemble sur ${to}. Vous pouvez quitter le plateau.` : 'Vérifiés un par un. Vous pouvez quitter le plateau.'} c="fl"><div className={cx('fls', l.length > 4 && 'two')}>{l.map((i, k) => <div key={i.id} className={st[k].k}><b>{i.name}<small>{i.file.split('.').pop()!.toUpperCase()}</small></b><span className="br"><i style={{ width: `${st[k].v}%` }} /></span><small>{st[k].t}</small><em><Check strokeWidth={3} /></em></div>)}</div></Page>;
 }
 export function End({ id, fresh }: { id: string; fresh: () => void }) {
   const { w, can, airs } = use();

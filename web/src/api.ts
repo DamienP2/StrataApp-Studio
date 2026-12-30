@@ -1,13 +1,18 @@
 // Le client de l'API : JSON, erreurs en français. Le Core relaie Studio et ajoute l'identité ; une session
 // expirée (401) recharge la page, que le Core envoie à la connexion.
 import { toast } from '@strata/ui';
-import type { State } from './types';
+import type { Me, State } from './types';
 import { setClock } from './util';
 
-/** Le studio de la page : celui de son adresse (`/studio/<nom>`, `/regie/<nom>`, `/retour/<nom>`), sinon celui que donne le serveur (son poste). */
-const named = location.pathname.match(/^\/(?:studio|regie|retour)\/([\w-]+)\/?$/)?.[1];
+/** Le studio de la page : celui de son adresse (`/<studio>/control`, `/regie`, `/retour`), sinon celui que donne le serveur (son poste). */
+const named = location.pathname.match(/^\/([\w-]+)\/(?:control|regie|retour)\/?$/)?.[1];
 let room = named ? `~${named}` : (location.pathname.match(/^\/s\/([\w-]+)\/?/)?.[1] ?? '');
 export const setRoom = (id: string) => void (room ||= id);
+/** La régie ouverte sans son nom (depuis le cockpit) le prend dans son adresse. */
+export const nameRoom = (me: Me) => {
+  const slug = me.studios.find((s) => s.id === me.studio)?.slug;
+  if (slug && !named) history.replaceState(null, '', `/${slug}/regie${location.hash}`);
+};
 /** L'adresse d'une demande, dans ce studio. */
 export const here = (path: string) => (room ? `/s/${room}${path}` : path);
 
