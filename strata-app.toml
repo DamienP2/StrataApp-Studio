@@ -8,7 +8,7 @@ stations = ["outputs"]   # par poste (Core › Postes)
 prep = ["outputs"]       # préparer et passer à l'antenne : deux droits
 
 [requires]
-core = ">=0.5.235, <1"
+core = ">=0.5.237, <1"
 
 [run]
 command = "bin/strata-studio"
@@ -47,10 +47,9 @@ test = "/strata/ai/test"
 [studios]
 path = "/strata/studios"
 
-# Une entrée par caméra réglée dans le Core, puis les micros, les invités, l'habillage reliés dans le Routage.
+# Celles que le Core règle pour chaque studio : ses caméras, ses entrées audio, ses Calls, ses canaux Graphics.
 [inputs]
 path = "/strata/inputs"
-multiple = true
 
 # Par studio : PGM, CLEAN (sans habillage), l'écran de contrôle, un canal par écran du plateau.
 [outputs]

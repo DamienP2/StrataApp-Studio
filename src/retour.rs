@@ -90,7 +90,7 @@ pub fn run(app: &Arc<App>) {
         } else if let Some(id) = seen["test"]["id"].as_str().map(str::to_string).filter(|_| cam.is_some()) {
             let p = mix::pic(&pic, &v, v.interlaced.then_some(0));
             let loud = app.air.lock().unwrap().loud.get(&id).copied().unwrap_or(-120.0);
-            face(&mut cache, &mut u, width, &p, &seen["test"], loud);
+            face(&mut cache, &mut u, width, &p, &seen, loud);
         } else {
             draw(&mut cache, &mut u, width, v.height as usize, &seen, now, &app.zone.read().unwrap());
         }
@@ -147,6 +147,25 @@ fn veil(u: &mut [u8], w: usize, h: usize, from: f32, most: u8) {
     }
 }
 
+/// Le studio, en petit : son numéro, un trait penché, son nom. Rend la largeur prise.
+fn sign(k: &mut Cache, c: &mut Canvas, z: f32, x: f32, y: f32, s: &Value) -> f32 {
+    let mut at = x;
+    if let Some(n) = s["number"].as_i64().filter(|n| *n > 0) {
+        let n = n.to_string();
+        c.text(k, Face::Semi, 50.0 * z, 0.0, at, y, Align::Left, WHITE, &n);
+        at += k.width(Face::Semi, 50.0 * z, 0.0, &n) + 24.0 * z;
+        let tall = (44.0 * z) as i32;
+        for i in 0..tall {
+            let lean = (tall - i) as f32 * 0.25;
+            c.shade((at + lean) as i32, y as i32 - tall / 2 + i, (2.0 * z).ceil() as i32, 1, WHITE, 120);
+        }
+        at += 32.0 * z;
+    }
+    let name = s["studio"].as_str().unwrap_or_default();
+    c.text(k, Face::Semi, 34.0 * z, 0.0, at, y, Align::Left, WHITE, name);
+    at + k.width(Face::Semi, 34.0 * z, 0.0, name) - x
+}
+
 fn draw(k: &mut Cache, u: &mut [u8], w: usize, h: usize, s: &Value, now: i64, zone: &jiff::tz::TimeZone) {
     let z = h as f32 / 1080.0;
     let (cx, wide) = (w as f32 / 2.0, w as f32 - 200.0 * z);
@@ -168,6 +187,7 @@ fn draw(k: &mut Cache, u: &mut [u8], w: usize, h: usize, s: &Value, now: i64, zo
         }
         let y = top + l.len() as f32 * step + 20.0 * z;
         c.text(k, Face::Semi, 46.0 * z, 0.0, cx, y, Align::Center, SOFT, under);
+        sign(k, &mut c, z, 60.0 * z, 92.0 * z, s);
     };
     if let Some(at) = s["count"]["at"].as_i64().filter(|at| s["roll"].is_null() || *at > now) {
         let n = ((at - now) as f32 / 1000.0).ceil().max(1.0);
@@ -182,6 +202,7 @@ fn draw(k: &mut Cache, u: &mut [u8], w: usize, h: usize, s: &Value, now: i64, zo
         let (warn, ask) = asks(get("name"), get("state"), get("other"));
         veil(u, w, h, 0.38, 225);
         let mut c = Canvas::new(u, w, 0..h);
+        sign(k, &mut c, z, 60.0 * z, 92.0 * z, s);
         let good = get("state") == "ok";
         let l = k.wrap(Face::Semi, 104.0 * z, &ask, w as f32 - 220.0 * z, 2);
         let base = h as f32 - 130.0 * z;
@@ -201,14 +222,15 @@ fn draw(k: &mut Cache, u: &mut [u8], w: usize, h: usize, s: &Value, now: i64, zo
     if ["starting", "ending"].contains(&mode) {
         let rows = s["power"]["rows"].as_array().map(Vec::as_slice).unwrap_or_default();
         let title = if mode == "starting" { "Le studio s’allume" } else { "Le studio se remet en état" };
-        return list(k, u, w, h, title, rows);
+        return list(k, u, w, h, title, rows, s);
     }
     let start = s["when"]["start"].as_i64().filter(|t| *t > now).map(|t| format!("À {}", hm(t))).unwrap_or_default();
     middle(k, u, (&hm(now), SOFT), s["name"].as_str().unwrap_or("Studio"), 150.0, &start);
 }
 
 /// La personne qui s'essaie : son image et ses tiers, ce qui va et ce qui ne va pas, sa voix.
-fn face(k: &mut Cache, u: &mut [u8], w: usize, p: &Pic, t: &Value, loud: f32) {
+fn face(k: &mut Cache, u: &mut [u8], w: usize, p: &Pic, s: &Value, loud: f32) {
+    let t = &s["test"];
     let h = u.len() / (w * 2);
     let z = h as f32 / 1080.0;
     let px = |v: f32| (v * z).round() as i32;
@@ -243,6 +265,7 @@ fn face(k: &mut Cache, u: &mut [u8], w: usize, p: &Pic, t: &Value, loud: f32) {
     }
     // À droite : qui, et où en sont les trois choses qu'on regarde.
     let (left, wide) = (1392.0 * z, w as f32 - 1452.0 * z);
+    sign(k, &mut c, z, left, 92.0 * z, s);
     let role = k.clip(Face::Semi, 34.0 * z, 0.0, get("role"), wide);
     c.text(k, Face::Semi, 34.0 * z, 0.0, left, 180.0 * z, Align::Left, SOFT, &role);
     let name = k.wrap(Face::Semi, 72.0 * z, get("name"), wide, 2);
@@ -310,12 +333,13 @@ fn face(k: &mut Cache, u: &mut [u8], w: usize, p: &Pic, t: &Value, loud: f32) {
 }
 
 /// Les appareils, pendant l'allumage et l'extinction : deux colonnes.
-fn list(k: &mut Cache, u: &mut [u8], w: usize, h: usize, title: &str, rows: &[Value]) {
+fn list(k: &mut Cache, u: &mut [u8], w: usize, h: usize, title: &str, rows: &[Value], s: &Value) {
     let z = h as f32 / 1080.0;
     let px = |v: f32| (v * z).round() as i32;
     veil(u, w, h, 0.0, 215);
     let mut c = Canvas::new(u, w, 0..h);
-    c.text(k, Face::Semi, 96.0 * z, 0.0, 110.0 * z, 160.0 * z, Align::Left, WHITE, title);
+    c.text(k, Face::Semi, 96.0 * z, 0.0, 110.0 * z, 180.0 * z, Align::Left, WHITE, title);
+    sign(k, &mut c, z, 110.0 * z, 80.0 * z, s);
     let lines = rows.len().div_ceil(2).max(1);
     let (tall, gap) = (((1080.0 - 280.0 - 60.0) / lines as f32 - 24.0).min(162.0), 24.0);
     let wide = (w as f32 / z - 220.0 - gap) / 2.0;
@@ -359,12 +383,13 @@ fn rolling(k: &mut Cache, u: &mut [u8], w: usize, h: usize, s: &Value, since: i6
     veil(u, w, h, 0.7, 235);
     let mut c = Canvas::new(u, w, 0..h);
     let px = |v: f32| (v * z).round() as i32;
-    // Ce qui se passe, en haut à gauche.
+    // Le studio en haut à gauche, puis ce qui se passe.
+    let from = 60.0 * z + sign(k, &mut c, z, 60.0 * z, 92.0 * z, s) + 44.0 * z;
     let (t, back, ink) = (if s["roll"]["live"] == true { "En direct" } else { "Tournage" }, RED, WHITE);
     let tw = k.width(Face::Semi, 36.0 * z, 0.0, t);
-    c.round(px(60.0), px(56.0), tw as i32 + px(104.0), px(72.0), [px(36.0); 4], back, 255);
-    c.icon(k, Icon::Start, 86.0 * z, 92.0 * z, 26.0 * z, ink);
-    c.text(k, Face::Semi, 36.0 * z, 0.0, 128.0 * z, 92.0 * z, Align::Left, ink, t);
+    c.round(from as i32, px(56.0), tw as i32 + px(104.0), px(72.0), [px(36.0); 4], back, 255);
+    c.icon(k, Icon::Start, from + 26.0 * z, 92.0 * z, 26.0 * z, ink);
+    c.text(k, Face::Semi, 36.0 * z, 0.0, from + 68.0 * z, 92.0 * z, Align::Left, ink, t);
     // Les temps.
     let (l, r, y) = (60.0 * z, w as f32 - 60.0 * z, h as f32 - 104.0 * z);
     c.text(k, Face::Semi, 32.0 * z, 0.0, l, y - 84.0 * z, Align::Left, SOFT, "Écoulé");
@@ -421,6 +446,9 @@ mod tests {
         let mut k = Cache::default();
         for (w, h) in [(1920, 1080), (1280, 720)] {
             for (i, s) in l.iter().enumerate() {
+                let mut s = s.clone();
+                (s["number"], s["studio"]) = (json!(12), json!("Studio Voltaire"));
+                let s = &s;
                 let mut u = [128u8, 90].repeat(w * h);
                 let flat = u.clone();
                 draw(&mut k, &mut u, w, h, s, now, &zone);
@@ -431,7 +459,7 @@ mod tests {
             }
             let v = strata_mxl::Video { width: w as u32, height: h as u32, rate: (50, 1), interlaced: false };
             let p = mix::pic(&mix::neutral(&v), &v, None);
-            let t = json!({ "name": "Karim Benali", "role": "Économiste", "shot": "Cam 3", "cam": "c", "state": "low", "light": "" });
+            let t = json!({ "number": 1, "studio": "Studio Voltaire", "test": { "name": "Karim Benali", "role": "Économiste", "shot": "Cam 3", "cam": "c", "state": "low", "light": "" } });
             let mut u = vec![0; w * h * 2];
             face(&mut k, &mut u, w, &p, &t, -30.0);
             assert!(u.as_chunks::<4>().0.iter().any(|b| b[1] > 200));

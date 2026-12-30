@@ -141,7 +141,10 @@ pub fn improvise(app: &App) -> ApiResult<()> {
     let sound = c.inputs.iter().find(|i| has(i) == Some((false, true))).map(|i| i.id.clone());
     app.change(|c| {
         c.improvise(&faces, sound);
-        c.current_mut().into_iter().for_each(|s| s.sit(&st));
+        if let Some(s) = c.current_mut() {
+            s.sit(&st);
+            s.equip(&st);
+        }
         Ok(())
     })?;
     *app.guide.lock().unwrap() = Default::default();

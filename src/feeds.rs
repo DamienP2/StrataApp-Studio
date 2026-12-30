@@ -274,7 +274,7 @@ pub fn listen(app: &App) {
                         }
                     }
                 }
-                all.truncate(8);
+                all.truncate(16);
                 e.missed = if all.is_empty() { e.missed + 1 } else { 0 };
                 hear(&f, &all, e.missed);
                 if f.sound.receiver_count() > 0 {

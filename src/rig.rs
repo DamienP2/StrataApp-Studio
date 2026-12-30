@@ -51,6 +51,20 @@ doc! {
         z: f64,
         h: f64,
     }
+    /// Une entrée prévue en plus des caméras : `audio`, `call`, `graphics` ou `other`.
+    Line {
+        id: String,
+        kind: String,
+        name: String,
+        /// Du son : les voies dont le studio se sert (0 : toutes).
+        first: u8,
+        last: u8,
+    }
+    /// Le micro d'une place (vide : aucun ; voie 0 : toutes).
+    Mic {
+        input: String,
+        channel: u8,
+    }
     Control {
         id: String,
         /// `tablet`, `touch` ou `deck`.
@@ -198,6 +212,10 @@ doc! {
         number: u32,
         name: String,
         cameras: Vec<Camera>,
+        /// Ses autres entrées ; `None` : le Core n'a pas encore repris celles d'ici.
+        lines: Option<Vec<Line>>,
+        /// Le micro de chaque place, dans l'ordre.
+        mics: Vec<Mic>,
         controls: Vec<Control>,
         /// L'écran de contrôle : `web` ou `output`.
         screen: String,
@@ -246,14 +264,33 @@ impl Studio {
         self.cameras.iter().find(|c| c.id == id)
     }
 
+    pub fn line(&self, id: &str) -> Option<&Line> {
+        self.lines.iter().flatten().find(|l| l.id == id)
+    }
+
+    /// Le micro de cette place (la première : 1), s'il y en a un.
+    pub fn mic(&self, seat: u8) -> Option<&Mic> {
+        self.mics.get(usize::from(seat).checked_sub(1)?).filter(|m| self.has(&m.input))
+    }
+
+    /// Une voie de cette entrée : la même si le studio s'en sert, sinon la première dont il se sert.
+    pub fn voice(&self, input: &str, channel: u8) -> u8 {
+        match self.line(input) {
+            Some(l) if l.first > 0 && !(l.first..=l.last).contains(&channel) => l.first,
+            _ => channel,
+        }
+    }
+
     /// Les places à table.
     pub fn seats(&self) -> usize {
         self.set.table.places.len().clamp(1, 16)
     }
 
-    /// Ses entrées toujours là, et leurs noms : une par caméra, les retours du mélangeur.
+    /// Ses entrées toujours là, et leurs noms : une par caméra, les autres qui sont prévues, les
+    /// retours du mélangeur.
     pub fn inputs(&self) -> Vec<(String, String)> {
         let mut l: Vec<_> = self.cameras.iter().map(|c| (c.id.clone(), c.name.clone())).collect();
+        l.extend(self.lines.iter().flatten().map(|x| (x.id.clone(), x.name.clone())));
         let mut more = |on: bool, k: &str, name: &str| {
             if on {
                 l.push((extra(&self.id, k), name.into()));
@@ -282,6 +319,12 @@ mod tests {
         assert_eq!(ids, ["c", "s-1-mpgm", "s-1-mclean"]);
         assert!(s.has("s-1-mpgm") && !s.has("mpgm") && is_extra("mpgm") && is_extra("s-1-mpgm"));
         assert!(!is_extra("c") && !is_extra("pc") && !is_extra("xmpgm"));
+        let line = Line { id: "son".into(), kind: "audio".into(), first: 3, last: 4, ..Line::default() };
+        s.lines = Some(vec![line]);
+        s.mics = vec![Mic { input: "son".into(), channel: 3 }, Mic { input: "parti".into(), channel: 1 }];
+        assert_eq!(s.inputs()[1].0, "son");
+        assert_eq!((s.voice("son", 4), s.voice("son", 0), s.voice("c", 7)), (4, 3, 7));
+        assert!(s.mic(1).is_some_and(|m| m.channel == 3) && [0, 2, 3].iter().all(|n| s.mic(*n).is_none()));
         let c = Camera { address: "10.1.2.3".into(), port: 5000, ..Camera::default() };
         assert_eq!((c.visca().as_str(), c.host()), ("10.1.2.3:5000", "10.1.2.3"));
     }

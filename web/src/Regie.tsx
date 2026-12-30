@@ -6,7 +6,7 @@ import { ArrowDown, ArrowUp, Check, ChevronDown, Clapperboard, CloudUpload, Data
 import type { Props } from './App';
 import { api, here, report, upload } from './api';
 import { Box, Face, Mood, Picture, Vu, first, hasPicture, named, short, short2 } from './bits';
-import { Chip, CopyDialog, DecksDialog, DressDialog, NEW, PersonDialog, PickDialog, ShowDialog } from './Dialogs';
+import { Chip, CopyDialog, DecksDialog, DressDialog, NEW, PersonDialog, PickDialog, seated, ShowDialog } from './Dialogs';
 import { minutes, mmss } from './guide/parts';
 import { turnOff } from './guide/Power';
 import { listen, useSolo } from './live';
@@ -74,7 +74,7 @@ function Sources({ w, s, can, airs, set }: Part) {
 function Table({ w, s, can, airs, set }: Part) {
   const [person, setPerson] = useState<Person | null>(null);
   const place = can('studio.people');
-  const add = (e: React.MouseEvent) => openContextMenu(e, [{ label: 'Au plateau', icon: <Users size={16} />, onClick: () => setPerson(NEW) }, { label: 'À distance', icon: <Phone size={16} />, onClick: () => setPerson({ ...NEW, remote: true }) }]);
+  const add = (e: React.MouseEvent) => openContextMenu(e, [{ label: 'Au plateau', icon: <Users size={16} />, onClick: () => setPerson({ ...NEW, ...seated(w, s) }) }, { label: 'À distance', icon: <Phone size={16} />, onClick: () => setPerson({ ...NEW, remote: true }) }]);
   return (
     <Box t="Autour de la table" r={place && <button type="button" className="btn sm" onClick={add}><Plus size={13} />Personne</button>}>
       {s.people.length ? <div className="tb4">{s.people.map((p) => <button key={p.id} type="button" disabled={!place} onClick={() => setPerson(p)}><Face s={s} p={p} z={42} /><b>{p.name}</b><small>{p.role || (p.remote ? 'À distance' : named(w, p.cam) || 'Plan large')}</small></button>)}</div> : <p className="muted pad">Personne</p>}

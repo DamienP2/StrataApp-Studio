@@ -13,11 +13,21 @@ export const Chip = ({ on, off, icon, title, onClick, children }: { on?: boolean
 
 export const NEW: Person = { id: '', name: '', role: '', host: false, remote: false, cam: '', mic: '', channel: 0, invite: '' };
 
+/** La première place libre et le micro réglé pour elle dans le Core. */
+export function seated(w: State, s: Show): Partial<Person> {
+  const seat = Array.from({ length: w.seats }, (_, i) => i + 1).find((n) => !s.people.some((p) => p.seat === n));
+  const m = seat ? w.mics[seat - 1] : null;
+  return m ? { seat, mic: m.input, channel: m.channel } : {};
+}
+
 export function PersonDialog({ w, s, p, save, onClose }: { w: State; s: Show; p: Person; save: (l: Person[]) => Promise<boolean>; onClose: () => void }) {
   const [v, setV] = useState(p);
   const set = (b: Partial<Person>) => setV((x) => ({ ...x, ...b }));
   const cams = w.inputs.filter((i) => i.video && (i.id === v.cam || (v.remote ? i.kind === 'call' || i.kind === 'source' : i.kind === 'camera')));
   const mics = w.inputs.filter((i) => i.audio && i.kind !== 'return');
+  const line = mics.find((i) => i.id === v.mic);
+  const list = Array.from({ length: line?.first ? line.last - line.first + 1 : Math.max(8, line?.channels ?? 0) }, (_, i) => (line?.first || 1) + i);
+  const voices = [...(line?.first ? [] : [{ value: '0', label: 'Toutes les voies' }]), ...list.map((n) => ({ value: String(n), label: `Voie ${n}` }))];
   const src = v.remote ? w.inputs.find((i) => i.id === v.cam)?.name : '';
   const done = async () => {
     if (!v.name.trim()) return;
@@ -38,7 +48,7 @@ export function PersonDialog({ w, s, p, save, onClose }: { w: State; s: Show; p:
         ) : (
           <>
             <div className="fl"><span>Caméra</span><Dropdown value={v.cam} options={[{ value: '', label: 'Aucune : vue sur le plan large' }, ...cams.map((i) => ({ value: i.id, label: i.name }))]} onChange={(cam) => set({ cam, frame: '', auto: false })} /></div>
-            <div className="fl"><span>Micro</span><div className={v.mic ? 'duo' : 'one'}><Dropdown value={v.mic} options={[{ value: '', label: 'Aucun' }, ...mics.map((i) => ({ value: i.id, label: i.name }))]} onChange={(mic) => set({ mic, channel: 0 })} />{v.mic && <Dropdown value={String(v.channel)} options={['Tous les canaux', ...Array.from({ length: 8 }, (_, i) => `Canal ${i + 1}`)].map((label, i) => ({ value: String(i), label }))} onChange={(c) => set({ channel: +c })} />}</div>{v.mic && <Vu input={v.mic} channel={v.channel} />}</div>
+            <div className="fl"><span>Micro</span><div className={v.mic ? 'duo' : 'one'}><Dropdown value={v.mic} options={[{ value: '', label: 'Aucun' }, ...mics.map((i) => ({ value: i.id, label: i.name }))]} onChange={(mic) => set({ mic, channel: mics.find((i) => i.id === mic)?.first ?? 0 })} />{v.mic && <Dropdown value={String(v.channel)} options={voices} onChange={(c) => set({ channel: +c })} />}</div>{v.mic && <Vu input={v.mic} channel={v.channel} />}</div>
           </>
         )}
         <Switch checked={v.host} onChange={(host) => set({ host })} label="Mène l’émission" />

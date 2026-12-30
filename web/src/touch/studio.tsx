@@ -63,7 +63,8 @@ export function useStudio() {
     return { fresh, put, who };
   }, []);
   const can = (r: Right) => !!me?.rights.includes(r);
-  const place = me?.studios.find((s) => s.id === me.studio)?.name ?? 'Studio';
-  const base = w && me && ({ w, s: w.show, airs: me.airs, can, place, put: does.put, who: does.who } satisfies Partial<Ctx>);
+  const room = me?.studios.find((s) => s.id === me.studio);
+  const place = room?.name ?? 'Studio';
+  const base = w && me && ({ w, s: w.show, airs: me.airs, can, place, number: room?.number ?? 0, put: does.put, who: does.who } satisfies Partial<Ctx>);
   return { me, w, up, why, can, place, cur, base, ...does };
 }

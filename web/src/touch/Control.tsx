@@ -11,7 +11,7 @@ import * as B from './begin';
 import * as H from './dress';
 import { CHAIN, CHAPS, pages, root, START } from './flow';
 import * as I from './image';
-import { ask, Asking, C, cx, first, local, Logo, send, useShow, type Ctx, type Flow } from './kit';
+import { ask, Asking, C, cx, first, local, Logo, send, useShow, type Ctx, type Flow, Room1 } from './kit';
 import * as S from './shoot';
 import { useStudio } from './studio';
 import * as V from './videos';
@@ -136,7 +136,7 @@ export function Control() {
     <C.Provider value={{ ...x, next: at === 'fichiers' ? () => set({ at: 'fin' }) : next }}>
       <div className={cx('app', `k-${k}`, room && 'has')}>
         {room && <Behind k={k} i={i} sel={sel} pick={setSel} lamp={lamp} light={setLamp} />}
-        {!run && <header className="top"><b><Logo />{base.place}</b><div className="prog">{CHAPS.map((n, j) => { const l = list.filter((y) => y[1] === j); const dn = l.filter((y) => list.indexOf(y) < pos).length; return <span key={n} className={j === chap ? 'on' : ''}><i><u style={{ width: `${j < chap ? 100 : j > chap ? 0 : ((dn + 1) / Math.max(1, l.length)) * 100}%` }} /></i>{j === chap && <em>{n}</em>}</span>; })}</div><span className="tend">{at !== 'fichiers' && <>{may && <button type="button" onClick={() => void giveUp()}>Annuler</button>}{base.airs && base.can('studio.power') && <button type="button" className="off" onClick={() => void off()}><Power />Éteindre</button>}</>}<Hour /></span></header>}
+        {!run && <header className="top"><b><Logo /><Room1 n={base.number} name={base.place} /></b><div className="prog">{CHAPS.map((n, j) => { const l = list.filter((y) => y[1] === j); const dn = l.filter((y) => list.indexOf(y) < pos).length; return <span key={n} className={j === chap ? 'on' : ''}><i><u style={{ width: `${j < chap ? 100 : j > chap ? 0 : ((dn + 1) / Math.max(1, l.length)) * 100}%` }} /></i>{j === chap && <em>{n}</em>}</span>; })}</div><span className="tend">{at !== 'fichiers' && <>{may && <button type="button" onClick={() => void giveUp()}>Annuler</button>}{base.airs && base.can('studio.power') && <button type="button" className="off" onClick={() => void off()}><Power />Éteindre</button>}</>}<Hour /></span></header>}
         <div className={cx('step', way.current)} key={at}>{P[k]?.() ?? null}</div>
         {!up && <p className="lost1">Studio ne répond pas</p>}
         {w.power.offAt && w.power.mode === 'on' && !w.roll && <div className="off1">Le studio va s’éteindre à {hm(w.power.offAt)}<button type="button" onClick={() => void send('POST', '/api/power', { what: 'stay' })}>Rester allumé</button></div>}

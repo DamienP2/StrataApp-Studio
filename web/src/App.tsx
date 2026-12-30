@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { StatusPill, TopBar, UserMenu, confirmDialog, nameTab, toast } from '@strata/ui';
 import { Film, Power as PowerIcon, Settings, Video } from 'lucide-react';
 import { api, follow, nameRoom, report, setRoom } from './api';
+import { Room1 } from './touch/kit';
 import { Soon, act, turnOff } from './guide/Power';
 import { connect } from './live';
 import { Regie } from './Regie';
@@ -83,7 +84,8 @@ export function App() {
   const switch1 = (z: number, c = '') => can('studio.power') && <button type="button" className={`${c} pw p-${mode}`} title={says} aria-label={says} disabled={!me?.airs || !!w?.roll || (mode !== 'off' && mode !== 'on')} onClick={() => void power()}><PowerIcon size={z} /></button>;
   const soon = w?.power.offAt ? <Soon at={w.power.offAt} may={!!me?.airs && can('studio.power')} /> : null;
   const user = me && <UserMenu name={me.user.display || me.user.name} role={me.user.admin ? 'Administrateur des serveurs' : undefined} onSignOut={() => (location.href = c ? `${c}?logout=1` : '/')} />;
-  const place = me?.studios.find((x) => x.id === me.studio)?.name;
+  const room = me?.studios.find((x) => x.id === me.studio);
+  const place = room?.name;
   useEffect(() => void (place && (document.title = `${place}, régie`)), [place]);
   return (
     <div className="ex amb">
@@ -91,13 +93,14 @@ export function App() {
         module="Studio"
         end={me && (
           <>
-            <b className="plc">{place}</b>
             {!up && <StatusPill connected={false} />}
             <Clock />
             {user}
           </>
         )}
-      />
+      >
+        {room && <span className="idr"><Room1 n={room.number} name={room.name} /></span>}
+      </TopBar>
       <div className="st3">
         <nav className="rail">
           {([['', 'Régie', Video], ...(files ? [['enregistrements', 'Enregistrements', Film] as const] : [])] as const).map(([k, n, I]) => <button key={k} type="button" className={at === k ? 'on' : ''} title={n} aria-label={n} onClick={() => go(k)}><I size={19} /></button>)}

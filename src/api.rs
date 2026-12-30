@@ -116,7 +116,8 @@ fn view(app: &App) -> Value {
         .map(|i| {
             let f = app.feeds.get(&i.id);
             let (video, audio) = f.as_ref().map_or((false, false), |f| (f.source.video.is_some(), !f.source.audio.is_empty()));
-            json!({ "id": i.id, "name": i.name, "video": video, "audio": audio, "ok": a.signal.contains(&i.id), "moves": app.heads.online(&i.id), "kind": c.kind(&st, i),
+            let l = st.line(&i.id).cloned().unwrap_or_default();
+            json!({ "id": i.id, "name": i.name, "first": l.first, "last": l.last, "video": video, "audio": audio, "ok": a.signal.contains(&i.id), "moves": app.heads.online(&i.id), "kind": c.kind(&st, i),
                 "follows": app.accounts.follows(&i.id), "follow": app.accounts.following(&i.id).said,
                 "channels": f.map_or(0, |f| f.levels.read().unwrap().len().max(f.voices.load(Ordering::Relaxed))), "app": i.source.split('/').nth(1).filter(|_| i.source.starts_with("plugin/")) })
         })
@@ -169,6 +170,7 @@ fn view(app: &App) -> Value {
         "store": app.servers.read().unwrap().iter().find(|s| s["id"] == st.store.server.as_str()).map(|s| json!({ "name": s["name"], "dir": st.store.dir })),
         "inputs": inputs,
         "seats": st.seats(),
+        "mics": (1..=st.seats() as u8).map(|n| st.mic(n)).collect::<Vec<_>>(),
         "shows": c.shows.iter().map(|s| json!({ "id": s.id, "name": s.name, "last": s.last, "minutes": s.minutes, "quick": s.quick,
             "people": s.people.iter().map(|p| &p.name).collect::<Vec<_>>(), "cam": s.people.first().map(|p| &p.cam) })).collect::<Vec<_>>(),
         "show": show,
@@ -384,6 +386,7 @@ fn fix(s: &mut Show, st: &hub::Studio) -> Result<(), String> {
         sized(&mut f.size);
     }
     s.sit(st);
+    s.tune(st);
     // Sans durée prévue : 0.
     s.minutes = s.minutes.min(600);
     s.sources.retain(|id, how| id.len() <= 80 && insert::Doc::of(how) != insert::Doc::Off);

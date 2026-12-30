@@ -4,7 +4,7 @@ export type Right = `studio.${'power' | 'computer' | 'jingle' | 'screens' | 'gue
 export interface Me { user: { id: string; name: string; display: string; admin: boolean }; rights: Right[]; airs: boolean; version: string; cockpit: string | null; studio: string; studios: Studio[]; own: boolean; /** L'adresse de son écran de retour. */ door: string }
 /** Un studio réglé dans le Core. */
 export interface Studio { id: string; number: number; name: string; /** Son nom dans les adresses. */ slug: string }
-export interface Input { id: string; name: string; video: boolean; audio: boolean; ok: boolean; app: string | null; /** Motorisée, et elle répond. */ moves: boolean; /** `source` : un ordinateur, un lecteur… ; `return` : un retour du mélangeur. */ kind: 'camera' | 'call' | 'dress' | 'return' | 'source'; /** La caméra sait suivre quelqu'un seule. */ follows: boolean; channels: number; /** Sa réponse ; null : rien de demandé, ou pas encore de réponse. */ follow: boolean | null }
+export interface Input { id: string; name: string; video: boolean; audio: boolean; ok: boolean; app: string | null; /** Motorisée, et elle répond. */ moves: boolean; /** `source` : un ordinateur, un lecteur… ; `return` : un retour du mélangeur. */ kind: 'camera' | 'call' | 'dress' | 'return' | 'source'; /** La caméra sait suivre quelqu'un seule. */ follows: boolean; channels: number; /** Les voies dont le studio se sert (0 : toutes). */ first: number; last: number; /** Sa réponse ; null : rien de demandé, ou pas encore de réponse. */ follow: boolean | null }
 export type Kind = 'jingle' | 'in' | 'off' | 'back' | 'image';
 /** Un média : une vidéo, un son, une image (`still`). */
 export interface Jingle { id: string; name: string; ms: number; video: boolean; still: boolean; kind: Kind; /** '' : en grand ; `side` ; `wall:<écran>`. */ place: string; repeat: boolean; auto: boolean; /** '' : Studio ; un HyperDeck ; `air:<voie>`. */ player: string; clip: string }
@@ -52,6 +52,8 @@ export interface State {
   inputs: Input[];
   /** Les places à table. */
   seats: number;
+  /** Le micro de chaque place, réglé dans le Core. */
+  mics: ({ input: string; channel: number } | null)[];
   shows: { id: string; name: string; last: number; minutes: number; quick: boolean; people: string[]; cam: string | null }[];
   show: Show | null;
   cams: string[] | null;

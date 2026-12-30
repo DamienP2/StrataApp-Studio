@@ -14,6 +14,7 @@ export interface Ctx {
   s: Show | null;
   f: Flow;
   place: string;
+  number: number;
   airs: boolean;
   can: (r: Right) => boolean;
   /** Retient une réponse. */
@@ -66,6 +67,8 @@ export function Page({ t, s, next = 'Continuer', on, off, c = '', children }: { 
     <footer className="ft">{x.back ? <button type="button" className="rd" aria-label="Retour" onClick={x.back}><ArrowLeft /></button> : <i />}<button type="button" className={cx('go', off && 'off', gone && 'gone')} aria-disabled={!!off} onClick={go}><i className="fl" /><span>{x.f.edit ? 'Valider' : next}</span><em>{x.f.edit ? <Check /> : <ArrowRight />}</em></button></footer></>;
 }
 /** Le F et sa plume, comme en haut du Core : le F a la hauteur des capitales du nom, la plume dépasse. */
+/** Le studio : son numéro, un trait, son nom. */
+export const Room1 = ({ n, name }: { n?: number; name?: string }) => <>{!!n && <><span className="sno">{n}</span><i className="ln" /></>}{name}</>;
 export const Logo = () => <span className="logo"><FigaroF height={16} /></span>;
 export const Tile = ({ on, c, s, tap, off, children }: { on?: boolean; c?: string; s?: CSSProperties; tap?: () => void; off?: boolean; children: ReactNode }) => <button type="button" className={cx('tl', on && 'on', c)} aria-pressed={!!on} disabled={off} style={s} onClick={tap}>{children}<span className="ck"><svg viewBox="0 0 16 16"><path d="M3.4 8.4l3 3 6.2-6.6" /></svg></span></button>;
 
@@ -198,7 +201,9 @@ export const called = (w: State, id: string) => { const i = w.inputs.find((x) =>
 export const holder = (s: Show, cam: string) => s.people.find((p) => p.cam === cam);
 /** Un micro, ou une voie d'une console. */
 export interface MicChoice { key: string; mic: string; channel: number; name: string }
-export const mics = (w: State): MicChoice[] => w.inputs.filter((i) => i.audio && ['camera', 'source'].includes(i.kind)).sort((a: Input, b: Input) => +a.video - +b.video).flatMap((i) => (i.channels > 2 ? Array.from({ length: Math.min(16, i.channels) }, (_, k) => ({ key: `${i.id} ${k + 1}`, mic: i.id, channel: k + 1, name: `${short(w, i)}, voie ${k + 1}` })) : [{ key: `${i.id} 0`, mic: i.id, channel: 0, name: short(w, i) }]));
+/** Les voies qu'on choisit une par une ; aucune : l'entrée entière. */
+export const voicesOf = (i: Input) => (i.first ? Array.from({ length: i.last - i.first + 1 }, (_, k) => i.first + k) : i.channels > 2 ? Array.from({ length: Math.min(16, i.channels) }, (_, k) => k + 1) : []);
+export const mics = (w: State): MicChoice[] => w.inputs.filter((i) => i.audio && ['camera', 'source'].includes(i.kind)).sort((a: Input, b: Input) => +a.video - +b.video).flatMap((i) => (voicesOf(i).length ? voicesOf(i).map((n) => ({ key: `${i.id} ${n}`, mic: i.id, channel: n, name: i.first && i.first === i.last ? short(w, i) : `${short(w, i)}, voie ${n}` })) : [{ key: `${i.id} 0`, mic: i.id, channel: 0, name: short(w, i) }]));
 /** Les micros proposés : le son des caméras seulement s'il n'y a rien d'autre, ou s'il sert déjà. */
 export const own = (w: State, s: Show): MicChoice[] => { const l = mics(w); const real = l.filter((m) => !w.inputs.find((i) => i.id === m.mic)?.video); return real.length ? l.filter((m) => real.includes(m) || s.people.some((p) => micKey(p) === m.key)) : l; };
 /** Quelqu'un a déjà répondu à cette page : sinon, ce qu'il a ne vient que du serveur. */

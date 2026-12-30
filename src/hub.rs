@@ -295,8 +295,9 @@ impl App {
     pub fn settle(&self, s: Studio) {
         let was = std::mem::replace(&mut *self.studio.write().unwrap(), Arc::new(s.clone()));
         let _ = self.change(|c| {
-            // Une caméra retirée du Core emporte son entrée ; les autres entrées (micros, invités) restent.
-            c.inputs.retain(|i| s.has(&i.id) || !was.has(&i.id));
+            // Ce qui n'est plus dans le Core emporte son entrée. Il n'a pas encore repris les autres (micros, invités) :
+            // elles restent.
+            c.inputs.retain(|i| s.has(&i.id) || (s.lines.is_none() && !was.has(&i.id)));
             let mut l: Vec<model::Input> = vec![];
             for (id, name) in s.inputs() {
                 let mut i = c.input(&id).cloned().unwrap_or_default();
@@ -305,7 +306,10 @@ impl App {
             }
             l.extend(c.inputs.drain(..).filter(|i| !s.has(&i.id)));
             c.inputs = l;
-            c.shows.iter_mut().for_each(|x| x.sit(&s));
+            for x in &mut c.shows {
+                x.sit(&s);
+                x.tune(&s);
+            }
             Ok(())
         });
     }
@@ -504,8 +508,17 @@ mod tests {
         let said = || a.config().inputs.iter().map(|i| format!("{} {} {}", i.id, i.name, i.source)).collect::<Vec<_>>();
         assert_eq!(said(), ["2 Large ", "1 Claire s/1", "m x s/m"]);
         s.cameras.remove(1);
-        a.settle(s);
+        a.settle(s.clone());
         assert_eq!(said(), ["2 Large ", "m x s/m"]);
+        // Le Core reprend le micro sous son id ; ce qu'il ne reprend pas s'en va.
+        let table =
+            crate::rig::Line { id: "m".into(), kind: "audio".into(), name: "Table".into(), ..Default::default() };
+        s.lines = Some(vec![table]);
+        a.settle(s.clone());
+        assert_eq!(said(), ["2 Large ", "m Table s/m"]);
+        s.lines = Some(vec![]);
+        a.settle(s);
+        assert_eq!(said(), ["2 Large "]);
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

@@ -9,10 +9,11 @@ import { connect } from './live';
 import type { Power, Tried, Wall } from './types';
 import { hm, setClock, useNow } from './util';
 import { Eye, asks, first, mmss, useAwake } from './guide/parts';
-import { Meter } from './touch/kit';
+import { Meter, Room1 } from './touch/kit';
 
 interface Seen {
   studio: string;
+  number: number;
   name: string | null;
   when: { start: number | null; minutes: number } | null;
   roll: { at: number; live: boolean } | null;
@@ -31,6 +32,7 @@ interface Seen {
 
 function Face({ s, code }: { s: Seen; code: string }) {
   const t = useNow();
+  const sign = <span className="ids"><Room1 n={s.number} name={s.studio} /></span>;
   if (s.count && !(s.roll && s.count.at <= t)) {
     const n = Math.max(1, Math.ceil((s.count.at - t) / 1000));
     return <div className="ret cd1"><Eye id="pgm" soft /><b key={n}>{n}</b><p>Silence sur le plateau</p></div>;
@@ -40,7 +42,7 @@ function Face({ s, code }: { s: Seen; code: string }) {
     const run = t - s.roll.at;
     const left = long - run;
     const time = <div className="tl2"><span><i />{s.roll.live ? 'En direct' : 'Enregistrement'}</span><b className={long && left < 120_000 ? 'hot' : ''}>{mmss(long ? Math.abs(left) : run)}</b>{long > 0 && <small>{left < 0 ? 'de dépassement' : 'restantes'}</small>}</div>;
-    return <div className="ret"><div className="full"><Eye id="pgm" big /></div>{time}</div>;
+    return <div className="ret"><div className="full"><Eye id="pgm" big /></div>{sign}{time}</div>;
   }
   if (s.test) {
     const { id, name, role, cam, state, page, light } = s.test;
@@ -52,6 +54,7 @@ function Face({ s, code }: { s: Seen; code: string }) {
     const h = page === 'cadre' ? `${n ? `${n}, r` : 'R'}egardez la caméra` : page === 'camera' ? n || name : page === 'distance' ? n || name : ok ? (n ? `Merci ${n}` : 'Merci') : warn || (n ? `${n}, dites quelques mots` : 'Dites quelques mots') || says;
     return <div className="ret" key={cam}><div className="full"><Eye id={cam} ok={light !== null} big />{s.test.tall && <span className="g916" />}
       {page === 'fonction' && <span className={`dr lk3${s.test.tall ? ' tall' : ''}`}><span><span className="bas"><span className="nm"><b>{name}</b>{role && <small>{role}</small>}</span></span></span></span>}</div>
+      {sign}
       {page !== 'fonction' && <div className="lo"><h1>{h}</h1>{mic ? <Meter id={`~${id}`} n={44} /> : <p className={dim ? 'warn' : ''}>{dim || (s.test.remote ? 'À distance' : (s.test.shot ?? ''))}</p>}</div>}</div>;
   }
   const { mode, rows } = s.power;
@@ -62,7 +65,7 @@ function Face({ s, code }: { s: Seen; code: string }) {
   }
   if (mode === 'off' && s.off) return <div className="ret" />;
   const end = s.ended > 0 && t - s.ended < 60_000;
-  return <div className="ret idle"><Eye id="pgm" soft /><div>{end ? <><h1>C’est tourné, merci</h1><p>Vous n’êtes plus enregistrés</p></> : <><p>{s.studio}</p><h1>{s.name ?? 'Bienvenue'}</h1><p>{s.when?.start && s.when.start > t ? `À ${hm(s.when.start)}` : hm(t)}</p></>}</div></div>;
+  return <div className="ret idle"><div className="sroom">{s.number > 0 && <span className={`big1${s.number > 9 ? ' two' : ''}`} aria-hidden>{s.number}</span>}<div>{end ? <><h1>C’est tourné, merci</h1><p>Vous n’êtes plus enregistrés</p></> : <><h1>{s.studio}</h1>{s.name && <p>{s.name}</p>}<p>{s.when?.start && s.when.start > t ? `À ${hm(s.when.start)}` : hm(t)}</p></>}</div></div></div>;
 }
 
 export function Screen({ code, room }: { code?: string; room?: string }) {

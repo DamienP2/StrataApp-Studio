@@ -291,6 +291,21 @@ pub struct Config {
 }
 
 impl Show {
+    /// Personne n'écoute une voie dont le studio ne se sert pas.
+    pub fn tune(&mut self, st: &Studio) {
+        self.people.iter_mut().for_each(|p| p.channel = st.voice(&p.mic, p.channel));
+        self.free.iter_mut().for_each(|f| f.channel = st.voice(&f.mic, f.channel));
+    }
+
+    /// Qui n'a pas de micro a celui de sa place.
+    pub fn equip(&mut self, st: &Studio) {
+        for p in self.people.iter_mut().filter(|p| !p.remote && (p.mic.is_empty() || p.mic == p.cam)) {
+            if let Some(m) = st.mic(p.seat) {
+                (p.mic, p.channel) = (m.input.clone(), m.channel);
+            }
+        }
+    }
+
     /// Chacun a sa place à table. Ce qui n'en a pas : qui mène va à la sienne, les autres suivent l'ordre des caméras.
     pub fn sit(&mut self, st: &Studio) {
         let here = self.people.iter().filter(|p| !p.remote).count() + self.free.len();
@@ -419,7 +434,7 @@ impl Config {
         self.shows.push(s);
     }
 
-    /// La caméra et le micro de cette place, la dernière fois.
+    /// La caméra de cette place, la dernière fois, et son micro : celui réglé dans le Core, sinon le dernier.
     fn habit(&self, st: &Studio, seat: u8) -> Place {
         let mut l: Vec<&Show> = self.shows.iter().collect();
         l.sort_by_key(|s| (s.id != self.show, -s.last));
@@ -428,6 +443,9 @@ impl Config {
             sat.chain(s.free.iter().filter(|f| f.seat == seat).cloned())
         });
         let mut p = Place { seat, ..Place::default() };
+        if let Some(m) = st.mic(seat) {
+            (p.mic, p.channel) = (m.input.clone(), m.channel);
+        }
         for h in all {
             if p.cam.is_empty() && st.camera(&h.cam).is_some() {
                 (p.cam, p.frame, p.auto, p.size) = (h.cam, h.frame, h.auto, h.size);
@@ -569,7 +587,7 @@ impl Config {
             "camera"
         } else if crate::calls::canal(i).is_some() {
             "call"
-        } else if i.source.starts_with("plugin/graphics/") {
+        } else if i.source.starts_with("plugin/graphics/") || st.line(&i.id).is_some_and(|l| l.kind == "graphics") {
             "dress"
         } else if rig::is_extra(&i.id) {
             "return"
@@ -756,6 +774,34 @@ mod tests {
             (vec!["Zoé 2 c4 *".into(), "karim 1 c3".into()], "Économiste")
         );
         assert!(c.shows.len() == 1 && !s.quick);
+    }
+
+    #[test]
+    fn each_place_has_its_microphone() {
+        let line = |id: &str, kind: &str, first, last| rig::Line {
+            id: id.into(),
+            kind: kind.into(),
+            first,
+            last,
+            ..rig::Line::default()
+        };
+        let mic = |channel| rig::Mic { input: "son".into(), channel };
+        let mut st = studio();
+        st.lines = Some(vec![line("son", "audio", 3, 6), line("titres", "graphics", 0, 0)]);
+        st.mics = vec![mic(3), rig::Mic::default(), mic(5)];
+        let who = |seat, mic: &str, channel| Person { seat, mic: mic.into(), channel, ..Person::default() };
+        let mut s = Show { people: vec![who(1, "", 0), who(2, "", 0), who(3, "son", 6)], ..Show::default() };
+        s.equip(&st);
+        let l: Vec<_> = s.people.iter().map(|p| (p.mic.as_str(), p.channel)).collect();
+        assert_eq!(l, [("son", 3), ("", 0), ("son", 6)]);
+        // Le studio ne se sert plus que d'une voie.
+        st.lines = Some(vec![line("son", "audio", 4, 4)]);
+        s.tune(&st);
+        assert_eq!(s.people.iter().map(|p| p.channel).collect::<Vec<_>>(), [4, 0, 4]);
+        st.lines = Some(vec![line("titres", "graphics", 0, 0), line("pc", "other", 0, 0)]);
+        let c = Config::default();
+        let kind = |id: &str| c.kind(&st, &Input { id: id.into(), ..Input::default() });
+        assert_eq!([kind("titres"), kind("pc")], ["dress", "source"]);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //!
 //! Chaque studio est un bloc du Routage (`block`).
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, post, put},
     Json, Router,
@@ -15,7 +15,7 @@ use std::sync::{atomic::Ordering, Arc};
 use crate::{
     bad, blocking, dests,
     hub::{Hub, Studio},
-    model::{Config, Input},
+    model::Config,
     speech, takes,
     user::User,
     ApiResult,
@@ -25,10 +25,11 @@ pub fn routes() -> Router<Arc<Hub>> {
     Router::new()
         .route("/strata/access", get(access))
         .route("/strata/studios", get(plugged).post(studios))
+        .route("/strata/studios/levels", get(levels))
         .route("/strata/studios/lights", post(lights))
         .route("/strata/studios/screen", post(renew))
         .route("/strata/changed", post(changed))
-        .route("/strata/inputs", get(inputs).post(link))
+        .route("/strata/inputs", get(inputs))
         .route("/strata/inputs/{id}", put(relink).delete(unlink))
         .route("/strata/outputs", get(outputs))
         .route("/strata/live", get(live))
@@ -59,6 +60,19 @@ struct List {
 async fn studios(State(h): State<Arc<Hub>>, Json(b): Json<List>) -> ApiResult<StatusCode> {
     blocking(move || h.take(b.studios)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Le niveau de chaque voie de ses entrées, tant qu'une page de réglages le montre.
+async fn levels(State(h): State<Arc<Hub>>, Query(b): Query<One>) -> Json<Value> {
+    let mut l = serde_json::Map::new();
+    if let Some(a) = h.get(&b.studio) {
+        for f in a.config().inputs.iter().filter_map(|i| a.feeds.get(&i.id)).filter(|f| !f.source.audio.is_empty()) {
+            f.meter();
+            let v = f.levels.read().unwrap().iter().map(|l| (l.peak * 10.0).round() / 10.0).collect::<Vec<_>>();
+            l.insert(f.id.clone(), json!(v));
+        }
+    }
+    Json(json!({ "inputs": l }))
 }
 
 /// Un essai de lumières depuis les réglages.
@@ -93,9 +107,15 @@ async fn inputs(State(h): State<Arc<Hub>>, me: User) -> ApiResult<Json<Value>> {
     admin(&me)?;
     let mut l = vec![];
     for a in h.apps() {
+        let st = a.studio();
         l.extend(a.config().inputs.iter().map(|i| {
+            let kinds = match st.line(&i.id).map(|l| l.kind.as_str()) {
+                Some("audio") => vec!["audio"],
+                Some("graphics") => vec!["video"],
+                _ => vec!["video", "audio"],
+            };
             json!({ "id": i.id, "name": if i.name.is_empty() { "Source" } else { &i.name }, "source": i.source,
-                "kinds": ["video", "audio"], "block": a.id })
+                "kinds": kinds, "block": a.id })
         }));
     }
     Ok(Json(json!({ "inputs": l })))
@@ -105,9 +125,6 @@ async fn inputs(State(h): State<Arc<Hub>>, me: User) -> ApiResult<Json<Value>> {
 struct Pick {
     #[serde(default)]
     source: String,
-    /// Le studio de la nouvelle entrée ; vide : le premier.
-    #[serde(default)]
-    block: String,
 }
 
 fn taken(c: &Config, source: &str, id: &str) -> Result<(), String> {
@@ -119,32 +136,15 @@ fn taken(c: &Config, source: &str, id: &str) -> Result<(), String> {
     }
 }
 
-async fn link(State(h): State<Arc<Hub>>, me: User, Json(b): Json<Pick>) -> ApiResult<Json<Value>> {
-    admin(&me)?;
-    if b.source.is_empty() || b.source.len() > 300 {
-        return Err(bad("this source does not exist"));
-    }
-    let a = if b.block.is_empty() { h.apps().first().cloned() } else { h.get(&b.block) };
-    let a = a.ok_or_else(|| bad("there is no studio"))?;
-    let id = crate::new_id();
-    a.change(|c| {
-        taken(c, &b.source, "")?;
-        c.inputs.push(Input { id: id.clone(), source: b.source.clone(), name: String::new() });
-        Ok(())
-    })?;
-    a.poke();
-    Ok(Json(json!({ "id": id })))
-}
-
-/// La source d'une entrée : les émissions qui s'en servent la suivent. Vide : une caméra attend la suivante, une autre entrée
-/// s'en va.
+/// La source d'une entrée : les émissions qui s'en servent la suivent. Vide : elle attend la suivante. Une entrée
+/// que le Core n'a pas reprise s'en va.
 fn point(h: &Hub, id: &str, source: String) -> ApiResult<StatusCode> {
     let Some(a) = h.of_input(id) else {
         return if source.is_empty() { Ok(StatusCode::NO_CONTENT) } else { Err(bad("this input no longer exists")) };
     };
-    let camera = a.studio().has(id);
+    let kept = a.studio().has(id);
     a.change(|c| {
-        if source.is_empty() && !camera {
+        if source.is_empty() && !kept {
             c.inputs.retain(|i| i.id != id);
             return Ok(());
         }
@@ -152,7 +152,7 @@ fn point(h: &Hub, id: &str, source: String) -> ApiResult<StatusCode> {
             taken(c, &source, id)?;
         }
         let i = c.inputs.iter_mut().find(|i| i.id == id).ok_or("this input no longer exists")?;
-        if !camera {
+        if !kept {
             i.name = String::new();
         }
         i.source = source;
@@ -177,6 +177,7 @@ async fn unlink(State(h): State<Arc<Hub>>, me: User, Path(id): Path<String>) -> 
     point(&h, &id, String::new())
 }
 
+/// Le nom de chaque flux est dit même quand le studio est au repos : le Routage peut le relier d'avance.
 async fn outputs(State(h): State<Arc<Hub>>) -> Json<Value> {
     let mut l = vec![];
     for a in h.apps() {
@@ -187,13 +188,13 @@ async fn outputs(State(h): State<Arc<Hub>>) -> Json<Value> {
                 None => on && (c != "screen" || a.out.screen.load(Ordering::Relaxed)),
             };
             json!({ "id": a.channel(&c), "name": name, "many": true, "outputs": [], "block": a.id,
-                "flow": on.then(|| a.flow(&c)), "active": on })
+                "flow": (on || c == "pgm" || c == "clean").then(|| a.flow(&c)), "active": on })
         }));
         // Du son seul ; un retour d'invité porte le nom de l'entrée de Call en face.
         let on = a.out.video.lock().unwrap().is_some();
         l.extend(dests::returns(&a).into_iter().map(|(c, name, _)| {
             json!({ "id": a.channel(&c), "name": name, "many": true, "outputs": [], "block": a.id, "audio": true,
-                "flow": on.then(|| a.flow(&c)), "active": on })
+                "flow": a.flow(&c), "active": on })
         }));
     }
     Json(json!({ "channels": l }))

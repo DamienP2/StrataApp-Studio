@@ -116,6 +116,7 @@ pub fn view(app: &App) -> Value {
     json!({
         "power": power::view(app),
         "studio": app.studio().name,
+        "number": app.studio().number,
         "off": app.studio().power.off.screen == "off",
         "name": s.map(|s| &s.name),
         "when": s.map(|s| times(app, s)),
