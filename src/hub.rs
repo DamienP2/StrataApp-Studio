@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use strata_mxl::Mxl;
 
 pub use crate::rig::{Camera, Mixer, Recorder, Studio, HOME};
-use crate::{calls, core::Core, day, deck, dests, mam, model, ptz, sony, speech, takes, App, Nudge};
+use crate::{calls, core::Core, day, deck, dests, load, mam, model, ptz, sony, speech, takes, App, Nudge};
 
 /// Ce que tous les studios partagent.
 pub struct Shared {
@@ -260,6 +260,7 @@ pub fn follow(hub: &Arc<Hub>) {
             }
         }
         if n.is_multiple_of(3) {
+            load::watch(hub.apps().iter().any(|a| a.rolling()));
             if let Ok(r) = s.core.runtime() {
                 let list = |k: &str| r[k].as_array().cloned().unwrap_or_default();
                 *s.profiles.write().unwrap() = list("profiles");

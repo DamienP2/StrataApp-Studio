@@ -15,7 +15,7 @@ use crate::{
     gear::Order,
     gpu,
     insert::Doc,
-    mix,
+    load, mix,
     model::{self, Show},
     new_id, now_ms, project,
     rec::{self, Job, Pic, Snd},
@@ -364,7 +364,7 @@ fn launch(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>, zero: i64) 
         })
         .collect();
     let left = pics.saturating_sub(cards.iter().flatten().count());
-    let speed = rec::pace(left, std::thread::available_parallelism().map_or(4, |n| n.get()));
+    let speed = rec::pace(left, load::free());
     let most = (spool::memory() / pics / (strata_mxl::v210_stride(v.width) * v.height as usize)).clamp(25, 250);
     let (id, at, ns) = (new_id(), now_ms(), mxl.now_ns());
     let from = rec::align(ns + (zero - at).max(LEAD - 200) as u64 * 1_000_000, &v);
@@ -428,6 +428,7 @@ fn launch(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>, zero: i64) 
                 }
                 None => None,
             };
+            let first = w.kind == "pgm";
             let by = card.as_ref().map_or(rec::By::Cpu(speed), |l| rec::By::Card(l.card));
             let (a, take, k) = (app.clone(), id.clone(), key.clone());
             let file = dir.join(&item.file);
@@ -448,7 +449,7 @@ fn launch(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>, zero: i64) 
                     i.error = e.unwrap_or_default();
                 });
             };
-            match rec::start(&mxl, file, pic, w.snd, rec::How { profile: p, by, most }, from, ended) {
+            match rec::start(&mxl, file, pic, w.snd, rec::How { profile: p, by, most, first }, from, ended) {
                 Ok(j) => jobs.push((key, j)),
                 Err(e) => {
                     app.tell(&format!("{} n’est pas enregistré : {e}", w.name));

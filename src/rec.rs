@@ -135,14 +135,17 @@ pub struct How<'a> {
     pub profile: Option<&'a Value>,
     pub by: By,
     pub most: usize,
+    /// L'émission montée : elle passe avant les autres fichiers.
+    pub first: bool,
 }
 
-/// La vitesse des encodeurs quand `n` fichiers se font ensemble sur `cores` cœurs : chacun en prend près d'un. Il en
-/// reste pour le programme et les autres plugins.
-pub fn pace(n: usize, cores: usize) -> &'static str {
-    match n as f32 * 0.9 / cores.max(1) as f32 {
-        x if x <= 0.4 => "veryfast",
-        x if x <= 0.7 => "superfast",
+/// La vitesse des encodeurs quand `n` fichiers se font ensemble et que `free` cœurs sont libres : la plus soignée qui en
+/// laisse un quart. En 1080i, un fichier prend 1,2 cœur en « veryfast », 0,75 en « superfast », 0,45 en « ultrafast ».
+pub fn pace(n: usize, free: f32) -> &'static str {
+    let fits = |cost: f32| n as f32 * cost <= free * 0.75;
+    match () {
+        _ if fits(1.2) => "veryfast",
+        _ if fits(0.75) => "superfast",
         _ => "ultrafast",
     }
 }
@@ -169,6 +172,8 @@ pub fn output(p: &Value, by: By) -> Vec<String> {
                 }
             }
             "libx264" if matches!(by, By::Card(_)) => o.push("h264_nvenc".into()),
+            // Le même ProRes, neuf fois moins cher : `prores_ks` prend dix cœurs par fichier, il ne suit pas le direct.
+            "prores_ks" => o.extend(["prores_aw".into(), "-vendor".into(), "apl0".into()]),
             "-minrate" if matches!(by, By::Card(_)) => {
                 l.next();
                 o.extend(["-rc".into(), "cbr".into()]);
@@ -265,7 +270,7 @@ struct Started {
     second: Option<File>,
 }
 
-fn launch(args: &[String], file: &Path, sound: bool) -> Result<Started, String> {
+fn launch(args: &[String], file: &Path, sound: bool, nice: i32) -> Result<Started, String> {
     let mut c = Command::new("ffmpeg");
     c.env("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
         .args(args)
@@ -306,7 +311,7 @@ fn launch(args: &[String], file: &Path, sound: bool) -> Result<Started, String> 
     // Les encodeurs passent après le programme.
     // SAFETY: setpriority on the process just started.
     unsafe {
-        libc::setpriority(libc::PRIO_PROCESS, child.id(), 15);
+        libc::setpriority(libc::PRIO_PROCESS, child.id(), nice);
     }
     let stdin = child.stdin.take().ok_or("no pipe")?;
     widen(&stdin);
@@ -534,9 +539,9 @@ pub fn start(
     from: u64,
     ended: impl FnOnce(&Job, Option<String>) + Send + 'static,
 ) -> Result<Arc<Job>, String> {
-    let How { profile, by, most } = how;
+    let How { profile, by, most, first } = how;
     let both = pic.is_some() && snd.is_some();
-    let st = launch(&args(pic.as_ref(), snd.is_some(), profile, by), &file, both)?;
+    let st = launch(&args(pic.as_ref(), snd.is_some(), profile, by), &file, both, if first { 5 } else { 15 })?;
     let job = Arc::new(Job {
         end: AtomicU64::new(0),
         lost: AtomicU64::new(0),
@@ -694,12 +699,17 @@ mod tests {
     #[test]
     fn who_encodes() {
         assert_eq!(
-            [pace(2, 8), pace(6, 8), pace(9, 8), pace(1, 0)],
+            [pace(2, 8.0), pace(6, 8.0), pace(6, 5.0), pace(1, 0.0)],
             ["veryfast", "superfast", "ultrafast", "ultrafast"]
         );
         let say = |by| output(&web(), by).join(" ");
         assert!(say(By::Cpu("superfast")).contains("-c:v libx264 -preset superfast"));
         assert!(say(By::Card(1)).contains("-c:v h264_nvenc -preset p4 -gpu 1 -pix_fmt yuv420p -b:v 8M"));
+        let prores = json!({ "ffmpeg": ["-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le"] });
+        assert_eq!(
+            output(&prores, By::Cpu("superfast")).join(" "),
+            "-c:v prores_aw -vendor apl0 -profile:v 2 -pix_fmt yuv422p10le"
+        );
         assert!(cardable(&web()) && !cardable(&xdcam()));
     }
 
@@ -719,7 +729,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.mp4");
         let pic = Pic::Flow("x".into(), HD, 0);
-        let mut s = launch(&args(Some(&pic), true, Some(&web()), By::Cpu("veryfast")), &file, true).unwrap();
+        let mut s = launch(&args(Some(&pic), true, Some(&web()), By::Cpu("veryfast")), &file, true, 0).unwrap();
         let mut second = s.second.take().unwrap();
         let t = std::thread::spawn(move || second.write_all(&vec![0u8; 48_000 * 8]));
         let line = strata_mxl::v210_stride(1920);

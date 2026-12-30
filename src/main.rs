@@ -21,6 +21,7 @@ mod insert;
 mod key;
 mod lead;
 mod live;
+mod load;
 mod mam;
 mod media;
 mod mix;
