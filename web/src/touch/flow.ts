@@ -4,7 +4,7 @@ import { cameras, unnamed, type Flow } from './kit';
 
 export const CHAPS = ['Studio', 'Émission', 'Invités', 'Image et son', 'Vidéos', 'Habillage', 'Enregistrement', 'Tournage'];
 export type Stop = [id: string, chapter: number];
-export const START: Flow = { at: 'emission', from: '', said: {}, edit: false, take: '', show: '' };
+export const START: Flow = { at: 'emission', from: '', bare: false, said: {}, edit: false, take: '', show: '' };
 
 export function pages(w: State, f: Flow): Stop[] {
   const s = w.show;

@@ -1,11 +1,12 @@
 // L'image et le son : la lumière, la caméra, le cadre et le micro de chacun, la liaison à distance.
+import { of } from '../guide/parts';
 import { useEffect, useRef, useState } from 'react';
-import { Check, Globe, Move, Power, ScanFace, Video, Volume2, Wifi, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, Globe, Move, Power, ScanFace, Video, Volume2, Wifi, ZoomIn, ZoomOut } from './icons';
 import { api, report } from '../api';
 import { placedLamps } from '../plateau/set';
 import type { LookDoc } from '../plateau/set';
 import type { Person, Show, Size } from '../types';
-import { Band, called, cameras, cx, first, holder, Img, Meter, micKey, Page, send, use, useShow, useTry, Wave, lampName, own } from './kit';
+import { Band, called, cameras, cx, first, holder, Img, Meter, micKey, Page, send, use, useShow, useTry, Wave, lampName, own, told } from './kit';
 
 /* — La lumière — */
 /** Le niveau d'un projecteur : celui de l'émission, sinon celui de l'ambiance (de 0 à 100). */
@@ -35,15 +36,15 @@ export function Dim({ lamp, name }: { lamp: string; name: string }) {
     <button type="button" className={cx('pwr', shown > 0 && 'on')} aria-pressed={shown > 0} onClick={() => (shown > 0 ? ((last.current = shown), go(0, true)) : go(last.current || base?.find((x) => x.fixture === lamp)?.level || 70, true))}><Power />{shown > 0 ? 'Allumé' : 'Éteint'}</button></div>;
 }
 export function Moods({ c = 'moods' }: { c?: string }) {
-  const { w, s, put, can } = use();
-  const on = s?.lights || w.lights?.on;
-  return <div className={c}>{w.lights?.scenes.map((x) => <button key={x.id} type="button" className={on === x.id ? 'on' : ''} disabled={!can('studio.lights')} onClick={() => (s ? void put({ lights: x.id, levels: {} }) : void send('POST', '/api/lights', { id: x.id }))}><i style={{ background: tone(w.looks[x.id]) }} /><b>{x.name}{on === x.id && s && Object.keys(s.levels).length > 0 && <small>modifiée</small>}</b></button>)}</div>;
+  const { w, s, put, can, nil, did } = use();
+  const on = nil ? '' : s?.lights || w.lights?.on;
+  return <div className={cx(c, on && 'has1')}>{w.lights?.scenes.map((x) => <button key={x.id} type="button" className={on === x.id ? 'on' : ''} disabled={!can('studio.lights')} onClick={() => (did(), s ? void put({ lights: x.id, levels: {} }) : void send('POST', '/api/lights', { id: x.id }))}><i style={{ background: tone(w.looks[x.id]) }} /><b>{x.name}{on === x.id && s && Object.keys(s.levels).length > 0 && <small>modifiée</small>}</b></button>)}</div>;
 }
 export function Mood({ lamp }: { lamp: string }) {
-  const { w, can } = useShow();
+  const { w, can, nil } = useShow();
   const i = placedLamps(w.set).findIndex((l) => l.id === lamp);
   const each = !!w.lights?.each && i >= 0 && can('studio.lights');
-  return <Page t="Quelle lumière ?" s={each ? 'Touchez un projecteur pour le régler.' : undefined} c="mood thru">{each && <Dim lamp={lamp} name={lampName(w, i)} />}<Moods /></Page>;
+  return <Page t="Quelle lumière ?" s={w.lights?.each && can('studio.lights') ? 'Choisissez une ambiance. Touchez un projecteur pour le régler.' : 'Choisissez une ambiance.'} off={nil && can('studio.lights')} c="mood thru">{each && <Dim key={lamp} lamp={lamp} name={lampName(w, i)} />}<Moods /></Page>;
 }
 
 /* — La caméra — */
@@ -54,11 +55,17 @@ export const giveCam = (s: Show, p: Person, cam: string): Partial<Show> => {
   return { people: s.people.map((x) => (x.id === p.id ? { ...x, cam, ...bare } : x === had ? { ...x, cam: p.cam, ...bare } : x)), off: s.off.filter((c) => c !== cam), free: s.free.map((f) => (f.cam === cam ? { ...f, cam: '' } : f)) };
 };
 export function CamOf({ i }: { i: number }) {
-  const { w, s, put } = useShow();
+  const x = useShow();
+  const { w, s, put, nil, did } = x;
   const p = s.people[i];
-  useTry(p, 'camera');
+  useTry(nil ? undefined : p, 'camera');
   if (!p) return null;
-  return <Page t={`Qui filme ${first(p, i)} ?`} off={!p.cam} c="cam"><div className="big"><Img key={p.cam} id={p.cam} big />{s.tall && <Band />}{p.cam && <span className="tag"><Video />{called(w, p.cam)}</span>}</div><div className="side four">{cameras(w).map((c) => { const o = holder(s, c.id); return <button key={c.id} type="button" className={p.cam === c.id ? 'on' : ''} onClick={() => p.cam !== c.id && void put(giveCam(s, p, c.id))}><span><Img id={c.id} /></span><b>{called(w, c.id)}</b><small>{o ? first(o, s.people.indexOf(o)) : c.ok ? 'Libre' : 'Sans image'}</small></button>; })}</div></Page>;
+  const cam = nil ? '' : p.cam;
+  return <Page t={`Qui filme ${first(p, i)} ?`} off={!cam} c="cam"><div className={cx('big', !cam && 'nil')}>{cam ? <><Img key={cam} id={cam} big />{s.tall && <Band />}<span className="tag"><Video />{called(w, cam)}</span></> : <span className="ph0"><Video /><b>Touchez une caméra</b></span>}</div><div className={cx('side four', cam && 'has1')}>{cameras(w).map((c) => {
+    const o = holder(s, c.id);
+    const k = o ? s.people.indexOf(o) : -1;
+    return <button key={c.id} type="button" className={cam === c.id ? 'on' : ''} onClick={() => (did(), p.cam !== c.id && void put(giveCam(s, p, c.id)))}><span><Img id={c.id} /></span><b>{called(w, c.id)}</b><small>{o && (o === p ? !!cam : told(x, 'camera', k)) ? first(o, k) : c.ok ? 'Libre' : 'Sans image'}</small></button>;
+  })}</div></Page>;
 }
 
 /** Le doigt sur le rond mène la caméra ; tant qu'il est posé, l'ordre est redit. */
@@ -89,36 +96,43 @@ function Joy({ who, cam }: { who: string; cam: string }) {
 }
 const SIZES: [Size, string, number, number][] = [['tight', 'Serré', 24, 1.5], ['mid', 'Moyen', 22, 1], ['loose', 'Large', 21, 0.66]];
 export function Frame({ i }: { i: number }) {
-  const { w, s } = useShow();
+  const { w, s, nil, did } = useShow();
   const p = s.people[i];
+  // Suivre demande encore une taille ; à la main, c'est déjà répondu.
+  const [half, setHalf] = useState(false);
   useTry(p, 'cadre');
   if (!p) return null;
   const c = w.inputs.find((x) => x.id === p.cam);
-  const auto = !!p.auto && !!c?.follows;
-  const set = (a: boolean, size: Size) => void send('POST', '/api/guide/framing', { who: p.id, auto: a, size });
-  return <Page t={`Le cadre de ${first(p, i)}`} c="cam"><div className="big"><Img key={p.cam} id={p.cam} big />{auto && <i className="face" data-z={SIZES.findIndex((x) => x[0] === (p.size || 'mid'))} />}{s.tall && <Band />}<span className="tag"><Video />{called(w, p.cam)}</span></div>
-    <div className="side fr"><div className="sg col">{([[true, 'Suivi automatique', <ScanFace key="a" />], [false, 'Réglage à la main', <Move key="b" />]] as const).map(([v, t, ic]) => <button key={t} type="button" className={auto === v ? 'on' : ''} disabled={v && !c?.follows} title={v && !c?.follows ? 'Cette caméra ne sait pas suivre' : undefined} onClick={() => auto !== v && set(v, p.size || 'mid')}>{ic}{t}</button>)}</div>
-      {auto ? <div className="sz">{SIZES.map(([k, t, y, z]) => <button key={k} type="button" className={(p.size || 'mid') === k ? 'on' : ''} onClick={() => set(true, k)}><svg viewBox="0 0 64 40"><g transform={`translate(32 ${y}) scale(${z})`}><circle cy="-4" r="7" /><path d="M-15 19a15 13 0 0 1 30 0z" /></g></svg>{t}</button>)}</div> : <Joy key={p.cam} who={p.id} cam={p.cam} />}</div></Page>;
+  const auto = nil ? half || undefined : !!p.auto && !!c?.follows;
+  const size = nil ? '' : p.size || 'mid';
+  const set = (a: boolean, size: Size) => (did(), setHalf(false), void send('POST', '/api/guide/framing', { who: p.id, auto: a, size }));
+  return <Page t={`Le cadre ${of(first(p, i))}`} off={nil} c="cam"><div className="big"><Img key={p.cam} id={p.cam} big />{auto && size && <i className="face" data-z={SIZES.findIndex((x) => x[0] === size)} />}{s.tall && <Band />}<span className="tag"><Video />{called(w, p.cam)}</span></div>
+    <div className="side fr"><div className="sg col">{([[true, 'Suivi automatique', <ScanFace key="a" />], [false, 'Réglage à la main', <Move key="b" />]] as const).map(([v, t, ic]) => <button key={t} type="button" className={auto === v ? 'on' : ''} disabled={v && !c?.follows} title={v && !c?.follows ? 'Cette caméra ne sait pas suivre' : undefined} onClick={() => auto !== v && (v && nil ? setHalf(true) : set(v, p.size || 'mid'))}>{ic}{t}</button>)}</div>
+      {auto === undefined ? null : auto ? <div className={cx('sz', size && 'has1')}>{SIZES.map(([k, t, y, z]) => <button key={k} type="button" className={size === k ? 'on' : ''} onClick={() => set(true, k)}><svg viewBox="0 0 64 40"><g transform={`translate(32 ${y}) scale(${z})`}><circle cy="-4" r="7" /><path d="M-15 19a15 13 0 0 1 30 0z" /></g></svg>{t}</button>)}</div> : <Joy key={p.cam} who={p.id} cam={p.cam} />}</div></Page>;
 }
 
 /* — Le micro — */
 const SAYS: Record<string, string> = { ok: 'Niveau bon', low: 'Trop faible', loud: 'Trop fort', mute: 'Aucun son', dark: 'Aucune image' };
 export function MicOf({ i }: { i: number }) {
-  const { w, s, put } = useShow();
+  const x = useShow();
+  const { w, s, put, nil, did } = x;
   const p = s.people[i];
   const [db, setDb] = useState(-60);
-  useTry(p, 'micro');
+  useTry(nil ? undefined : p, 'micro');
   if (!p) return null;
-  const t = w.guide.tests[p.id];
+  const l = own(w, s);
+  const t = nil ? undefined : w.guide.tests[p.id];
   const ok = t?.state === 'ok' || t?.state === 'dark';
   const n = first(p, i);
   const o = t?.state === 'other' ? s.people.find((x) => x.id === t.other) : undefined;
   const take = (mic: string, channel: number) => {
+    did();
+    if (p.mic === mic && p.channel === channel) return;
     const had = s.people.find((x) => x !== p && !x.remote && x.mic === mic && x.channel === channel);
     void put({ people: s.people.map((x) => (x === p ? { ...x, mic, channel } : x === had ? { ...x, mic: p.mic, channel: p.channel } : x)), free: s.free.map((f) => (f.mic === mic && f.channel === channel ? { ...f, mic: '', channel: 0 } : f)) });
   };
-  return <Page t={ok ? `On entend bien ${n}` : `${n}, dites quelques mots`} c="mic mid"><div className={cx('ear', ok && 'ok')}><Wave id={`~${p.id}`} say={setDb} /><span className={!ok && t && t.state !== 'wait' ? 'warn' : ''}>{ok ? <><Check />Niveau bon</> : o ? `C’est le micro de ${first(o, s.people.indexOf(o))}` : (t && SAYS[t.state]) || (p.mic ? 'À l’écoute' : 'Aucun micro choisi')}</span><b>{db <= -60 ? '−60' : `−${Math.abs(Math.round(db))}`}<small>dB</small></b></div>
-    <div className="sug">{own(w, s).map((m) => { const x = s.people.find((y) => y !== p && !y.remote && micKey(y) === m.key); return <button key={m.key} type="button" className={micKey(p) === m.key ? 'on' : ''} onClick={() => take(m.mic, m.channel)}>{m.name}{x && <small>{first(x, s.people.indexOf(x))}</small>}</button>; })}</div></Page>;
+  return <Page t={nil ? `Quel micro pour ${n} ?` : ok ? `On entend bien ${n}` : `${n}, dites quelques mots`} off={nil && l.length > 0} c="mic mid"><div className={cx('ear', ok && 'ok')}><Wave key={String(nil)} id={nil ? '' : `~${p.id}`} say={setDb} /><span className={!ok && t && t.state !== 'wait' ? 'warn' : ''}>{ok ? <><Check />Niveau bon</> : o ? `C’est le micro de ${first(o, s.people.indexOf(o))}` : (t && SAYS[t.state]) || (p.mic && !nil ? 'À l’écoute' : 'Aucun micro choisi')}</span><b>{db <= -60 ? '−60' : `−${Math.abs(Math.round(db))}`}<small>dB</small></b></div>
+    <div className="sug">{l.map((m) => { const o = s.people.find((y, k) => y !== p && !y.remote && micKey(y) === m.key && told(x, 'micro', k)); return <button key={m.key} type="button" className={!nil && micKey(p) === m.key ? 'on' : ''} onClick={() => take(m.mic, m.channel)}>{m.name}{o && <small>{first(o, s.people.indexOf(o))}</small>}</button>; })}</div></Page>;
 }
 
 /* — À distance — */
@@ -136,5 +150,5 @@ export function Far({ i }: { i: number }) {
     ['Son', !g ? '' : !g.mic ? 'Micro coupé' : sound ? 'On l’entend bien' : (t && SAYS[t.state]) || 'À l’écoute', sound, <Volume2 key="b" />],
     ['Connexion', g ? 'En ligne' : '', !!g, <Wifi key="c" />],
   ] as const;
-  return <Page t={g ? `${nm} est en ligne` : `On attend ${nm}`} next={g ? 'Continuer' : 'Continuer sans attendre'} c="cam"><div className={cx('big', !g && 'wait')}>{g ? <Img key={p.cam} id={p.cam} big /> : <span className="pulse"><Globe strokeWidth={1.4} /></span>}<span className="tag"><Globe />À distance</span></div><div className="side ch">{L.map(([n, x, ok, ic]) => <div key={n} className={ok ? 'ok' : x ? 'now' : ''}>{ic}<span><b>{n}</b><small>{x || 'En attente'}</small></span><em><Check strokeWidth={3} /></em></div>)}<Meter id={`~${p.id}`} n={22} /></div></Page>;
+  return <Page t={g ? `${nm} est en ligne` : `On attend ${nm}`} next={g ? 'Continuer' : 'Continuer sans attendre'} c="cam"><div className={cx('big', !g && 'wait')}>{g ? <Img key={p.cam} id={p.cam} big /> : <span className="pulse"><Globe /></span>}<span className="tag"><Globe />À distance</span></div><div className="side ch">{L.map(([n, x, ok, ic]) => <div key={n} className={ok ? 'ok' : x ? 'now' : ''}>{ic}<span><b>{n}</b><small>{x || 'En attente'}</small></span><em><Check /></em></div>)}<Meter id={`~${p.id}`} n={22} /></div></Page>;
 }

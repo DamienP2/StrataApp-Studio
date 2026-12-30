@@ -1,7 +1,7 @@
-// Le contrôle et la régie, dans la même tenue.
+// Le contrôle d'un studio, dans sa tenue.
 import './touch.css';
+import './vif.css';
 import { Toasts } from '@strata/ui';
 import { Control } from './Control';
-import { Regie } from './Regie';
 
-export const Touch = ({ page }: { page: 'control' | 'regie' }) => <>{page === 'control' ? <Control /> : <Regie />}<Toasts /></>;
+export const Touch = () => <><Control /><Toasts /></>;

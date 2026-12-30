@@ -1,6 +1,6 @@
 // L'enregistrement puis le tournage : quoi, où, qui réalise ; le départ, l'antenne, la fin, les fichiers.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Check, Clapperboard, Globe, Hand, HardDrive, Layers, Lightbulb, Lock, Play, Plus, Power, Radio, RectangleVertical, Server, Sparkles, Star, Square, Timer, Users, Video, X } from 'lucide-react';
+import { ArrowLeft, Check, Clapperboard, Globe, Hand, HardDrive, Layers, Lightbulb, Lock, Play, Plus, Power, Radio, RectangleVertical, Server, Sparkles, Star, Square, Timer, Users, Video, X } from './icons';
 import { api, report } from '../api';
 import { remains, useBeat } from '../Media';
 import type { Element1, State, Take } from '../types';
@@ -8,53 +8,65 @@ import { minutes, mmss } from '../guide/parts';
 import { useNow } from '../util';
 import { act } from './begin';
 import { sign, useElements } from './dress';
-import { ask, Av, Band, called, cameras, cx, decksFor, first, flipDeck, flowName, flows, goesTo, holder, Img, Meter, Page, Pick, send, Tile, use, useShow, wides } from './kit';
+import { ask, Av, Band, called, cameras, cx, decksFor, first, flipDeck, flowName, flows, goesTo, holder, Img, Meter, Page, Pick, send, Tile, use, useChoice, useShow, wides, HERE } from './kit';
 import { Thumb } from './videos';
 
 export function Flux() {
-  const { w, s, put } = useShow();
-  const has = (k: string) => s.record.includes(k);
-  const flip = (k: string) => void put({ record: has(k) ? s.record.filter((x) => x !== k) : [...s.record, k] });
+  const { w, s, put, nil, did, next } = useShow();
+  const bare = s.record.filter((x) => !['clean', 'cams'].includes(x));
+  const l = nil ? bare : s.record;
+  const flip = (k: string) => (did(), void put({ record: l.includes(k) ? l.filter((x) => x !== k) : [...l, k] }));
+  // Rien de plus que le PGM : c'est une réponse.
+  const go = () => (nil ? void put({ record: bare }).then((ok) => ok && (did(), next())) : next());
   const cam = s.people.find((p) => p.cam)?.cam ?? wides(w, s)[0]?.id;
-  return <Page t="Que faut-il enregistrer ?" c="mid"><div className="wh fx"><Tile on c="lk"><span className="im"><Img id={cam} />{s.tall && <Band />}</span><b>PGM</b><small><Lock />{s.tall ? 'L’émission montée, en 16:9 et en 9:16' : 'L’émission montée, toujours enregistrée'}</small></Tile><Tile on={has('clean')} tap={() => flip('clean')}><span className="im"><Img id={cam} /></span><b>CLEAN</b><small>Sans titres ni habillage</small></Tile><Tile on={has('cams')} tap={() => flip('cams')}><span className="im qd">{(w.cams ?? []).slice(0, 4).map((c) => <span key={c}><Img id={c} /></span>)}</span><b>ISO</b><small>Chaque caméra à part, pour le montage</small></Tile></div></Page>;
+  return <Page t="Que faut-il enregistrer ?" next={l.length > bare.length ? 'Continuer' : 'PGM seulement'} on={go} c="mid"><div className="wh fx"><Tile on c="lk"><span className="im"><Img id={cam} />{s.tall && <Band />}</span><b>PGM</b><small><Lock />{s.tall ? 'L’émission montée, en 16:9 et en 9:16' : 'L’émission montée, toujours enregistrée'}</small></Tile><Tile on={l.includes('clean')} tap={() => flip('clean')}><span className="im"><Img id={cam} /></span><b>CLEAN</b><small>Sans titres ni habillage</small></Tile><Tile on={l.includes('cams')} tap={() => flip('cams')}><span className="im qd">{(w.cams ?? []).slice(0, 4).map((c) => <span key={c}><Img id={c} /></span>)}</span><b>ISO</b><small>Chaque caméra à part, pour le montage</small></Tile></div></Page>;
 }
 export function Isos() {
-  const { w, s, put } = useShow();
+  const { w, s, put, nil, did } = useShow();
   const l = w.cams ?? [];
-  const off = s.noiso;
-  return <Page t="Quelles caméras ?" s="Retirez celles dont vous n’avez pas besoin." off={l.every((c) => off.includes(c))} c="mid"><div className="vids">{l.map((c) => { const p = holder(s, c); return <Tile key={c} c="vd" on={!off.includes(c)} tap={() => void put({ noiso: off.includes(c) ? off.filter((x) => x !== c) : [...off, c] })}><span className="im"><Img id={c} /></span><b>{called(w, c)}</b><small>{p ? first(p, s.people.indexOf(p)) : 'Plan large'}</small></Tile>; })}</div></Page>;
+  const off = nil ? l : s.noiso;
+  return <Page t="Quelles caméras ?" s="Touchez celles à enregistrer à part." off={l.every((c) => off.includes(c))} c="mid"><div className="vids">{l.map((c) => { const p = holder(s, c); return <Tile key={c} c="vd" on={!off.includes(c)} tap={() => (did(), void put({ noiso: off.includes(c) ? off.filter((x) => x !== c) : [...off, c] }))}><span className="im"><Img id={c} /></span><b>{called(w, c)}</b><small>{p ? first(p, s.people.indexOf(p)) : 'Plan large'}</small></Tile>; })}</div></Page>;
 }
 export function Decks() {
-  const { w, s, put } = useShow();
+  const { w, s, f: flow, bare, put, say } = useShow();
   const l = flows(w, s);
-  return <Page t="Où enregistrer ?" s="Un flux peut aller à plusieurs endroits à la fois." c="dk"><div className={cx('dks', l.length > 4 && 'xs', l.length > 6 && 'xxs')}>{l.map((f) => { const on = goesTo(w, s, f); return <div key={f}><b>{flowName(w, f)}</b><div className="sg">{decksFor(w, f).map((k) => <button key={k.id} type="button" aria-pressed={on.includes(k.id)} className={on.includes(k.id) ? 'on' : ''} onClick={() => { const b = flipDeck(w, s, f, k.id); if (b) void put(b); }}>{on.includes(k.id) && <Check strokeWidth={3} />}{k.name}</button>)}</div></div>; })}</div></Page>;
+  // Flux par flux ; le PGM reste toujours aussi sur ce serveur.
+  const nil = (f: string) => bare && !flow.said[`to ${f}`];
+  const goes = (f: string) => (nil(f) ? (f === 'pgm' ? [HERE] : []) : goesTo(w, s, f));
+  const flip = (f: string, id: string) => {
+    if (nil(f)) return say(`to ${f}`, true), void put({ to: { ...s.to, [f]: f === 'pgm' && id !== HERE ? [id, HERE] : [id] } });
+    const b = flipDeck(w, s, f, id);
+    if (b) void put(b);
+  };
+  return <Page t="Où enregistrer ?" s="Un flux peut aller à plusieurs endroits à la fois." off={l.some((f) => !goes(f).length)} c="dk"><div className={cx('dks', l.length > 4 && 'xs', l.length > 6 && 'xxs')}>{l.map((f) => { const on = goes(f); return <div key={f}><b>{flowName(w, f)}</b><div className="sg">{decksFor(w, f).map((k) => <button key={k.id} type="button" aria-pressed={on.includes(k.id)} className={on.includes(k.id) ? 'on' : ''} onClick={() => flip(f, k.id)}>{on.includes(k.id) && <Check />}{k.name}</button>)}</div></div>; })}</div></Page>;
 }
 export function Send() {
-  const { w, s, put, next } = useShow();
-  const pick = (server: string) => void put({ copy: { ...s.copy, server } }).then((ok) => ok && next());
-  return <Page t="Où envoyer les fichiers ?" s="Une fois l’émission terminée." none c="mid"><div className="wh sv">{w.servers.map((x) => <Tile key={x.id} on={s.copy.server === x.id} tap={() => pick(x.id)}><span className="ic"><Server /></span><b>{x.name}</b></Tile>)}<Tile on={!s.copy.server} tap={() => pick('')}><span className="ic"><HardDrive /></span><b>{w.store ? w.store.name : 'Serveur Strata'}</b><small>{w.store ? 'Celui du studio' : 'Ils restent là où ils sont enregistrés'}</small></Tile></div></Page>;
+  const { w, s, put } = useShow();
+  const { v, set, go } = useChoice(s.copy.server, (server) => put({ copy: { ...s.copy, server } }));
+  return <Page t="Où envoyer les fichiers ?" s="Une fois l’émission terminée." {...go} c="mid"><div className={cx('wh sv', v !== undefined && 'has1')}>{w.servers.map((x) => <Tile key={x.id} on={v === x.id} tap={() => set(x.id)}><span className="ic"><Server /></span><b>{x.name}</b></Tile>)}<Tile on={v === ''} tap={() => set('')}><span className="ic"><HardDrive /></span><b>{w.store ? w.store.name : 'Serveur Strata'}</b><small>{w.store ? 'Celui du studio' : 'Ils restent là où ils sont enregistrés'}</small></Tile></div></Page>;
 }
 export function By() {
-  const { w, s, put, next } = useShow();
+  const { w, s, put } = useShow();
   const m = w.mixer?.kind === 'atem' ? 'l’ATEM' : w.mixer ? 'vMix' : '';
-  return <Page t="Qui réalise ?" s="Vous pourrez reprendre la main à tout moment." none c="mid"><Pick v={s.manual} l={[{ v: false, t: 'L’IA', s: m ? `L’IA choisit les plans et pilote ${m}` : 'L’IA choisit les plans', i: <Sparkles /> }, { v: true, t: 'À la main', s: m ? `Quelqu’un choisit les plans, ici ou sur ${m}` : 'Quelqu’un choisit les plans', i: <Hand /> }]} on={(v) => void put({ manual: v }).then((ok) => ok && next())} /></Page>;
+  const { v, set, go } = useChoice(s.manual, (manual) => put({ manual }));
+  return <Page t="Qui réalise ?" s="Vous pourrez reprendre la main à tout moment." {...go} c="mid"><Pick v={v} l={[{ v: false, t: 'L’IA', s: m ? `L’IA choisit les plans et pilote ${m}` : 'L’IA choisit les plans', i: <Sparkles /> }, { v: true, t: 'À la main', s: m ? `Quelqu’un choisit les plans, ici ou sur ${m}` : 'Quelqu’un choisit les plans', i: <Hand /> }]} on={set} /></Page>;
 }
 const casts = (w: State) => w.outputs.filter((o) => o.cast);
 export const live = (w: State) => casts(w).filter((o) => w.show?.send.includes(o.id));
 export function Live() {
-  const { w, s, f, say, put, next } = useShow();
+  const { w, s, f, say, put } = useShow();
   const l = casts(w);
-  const on = (v: boolean) => void (v ? Promise.resolve(true) : put({ send: s.send.filter((x) => !l.some((o) => o.id === x)) })).then((ok) => ok && (say('live', v), next()));
-  return <Page t="Un direct en plus ?" none c="mid"><Pick v={f.said.live ?? (live(w).length ? true : undefined)} l={[{ v: false, t: 'Non, on enregistre', i: <Square /> }, { v: true, t: 'Oui, en direct', s: l.length ? undefined : 'Aucune destination reliée à ce studio', off: !l.length, i: <Radio /> }]} on={on} /></Page>;
+  const { v, set, go } = useChoice<boolean>(f.said.live ?? (live(w).length ? true : f.edit ? false : undefined), async (on) => (on || !live(w).length || (await put({ send: s.send.filter((x) => !l.some((o) => o.id === x)) }))) && (say('live', on), true), false);
+  return <Page t="Un direct en plus ?" {...go} c="mid"><Pick v={v} l={[{ v: false, t: 'Non, on enregistre', i: <Square /> }, { v: true, t: 'Oui, en direct', s: l.length ? undefined : 'Aucune destination reliée à ce studio', off: !l.length, i: <Radio /> }]} on={set} /></Page>;
 }
 export function Dests() {
   const { w, s, put } = useShow();
   return <Page t="En direct où ?" off={!live(w).length} c="mid"><div className="wh sv">{casts(w).map((o) => { const on = s.send.includes(o.id); return <Tile key={o.id} on={on} tap={() => void put({ send: on ? s.send.filter((x) => x !== o.id) : [...s.send, o.id] })}><span className="ic"><Globe /></span><b>{o.name}</b></Tile>; })}</div></Page>;
 }
 export function Keep() {
-  const { s, f, say, next } = useShow();
-  const on = (v: boolean) => void (v && !f.said.keep ? send('POST', `/api/shows/${s.id}/keep`, { name: s.name }) : Promise.resolve(true)).then((ok) => ok && (say('keep', v), next()));
-  return <Page t="La retrouver la prochaine fois ?" s="Le studio garde vos réglages, pas les personnes ni les vidéos." none c="mid"><Pick v={f.said.keep} l={[{ v: true, t: 'Oui, dans les habituelles', i: <Star /> }, { v: false, t: 'Non, juste cette fois', i: <X /> }]} on={on} /></Page>;
+  const { s, f, say } = useShow();
+  const { v, set, go } = useChoice<boolean>(f.said.keep, async (on) => (!on || f.said.keep || (await send('POST', `/api/shows/${s.id}/keep`, { name: s.name }))) && (say('keep', on), true), false);
+  return <Page t="La retrouver la prochaine fois ?" s="Le studio garde vos réglages, pas les personnes ni les vidéos." {...go} c="mid"><Pick v={v} l={[{ v: true, t: 'Oui, dans les habituelles', i: <Star /> }, { v: false, t: 'Non, juste cette fois', i: <X /> }]} on={set} /></Page>;
 }
 
 /** Lance le décompte ; un serveur très chargé demande une confirmation. */
@@ -203,11 +215,11 @@ export function Files({ id }: { id: string }) {
   const st = l.map(row);
   const bad = st.some((x) => x.k === 'ko');
   const end = !!t?.done && st.every((x) => x.k);
-  return <Page t={!end ? 'On range les fichiers' : bad ? 'Des fichiers sont à vérifier' : 'Tous les fichiers sont arrivés'} s={bad ? 'Ils restent dans les enregistrements de la régie.' : to ? `Tout part ensemble sur ${to}. Vous pouvez quitter le plateau.` : 'Vérifiés un par un. Vous pouvez quitter le plateau.'} c="fl"><div className={cx('fls', l.length > 4 && 'two')}>{l.map((i, k) => <div key={i.id} className={st[k].k}><b>{i.name}<small>{i.file.split('.').pop()!.toUpperCase()}</small></b><span className="br"><i style={{ width: `${st[k].v}%` }} /></span><small>{st[k].t}</small><em><Check strokeWidth={3} /></em></div>)}</div></Page>;
+  return <Page t={!end ? 'On range les fichiers' : bad ? 'Des fichiers sont à vérifier' : 'Tous les fichiers sont arrivés'} s={bad ? 'Ils restent dans les enregistrements de la régie.' : to ? `Tout part ensemble sur ${to}. Vous pouvez quitter le plateau.` : 'Vérifiés un par un. Vous pouvez quitter le plateau.'} c="fl"><div className={cx('fls', l.length > 4 && 'two')}>{l.map((i, k) => <div key={i.id} className={st[k].k}><b>{i.name}<small>{i.file.split('.').pop()!.toUpperCase()}</small></b><span className="br"><i style={{ width: `${st[k].v}%` }} /></span><small>{st[k].t}</small><em><Check /></em></div>)}</div></Page>;
 }
 export function End({ id, fresh }: { id: string; fresh: () => void }) {
   const { w, can, airs } = use();
   const t = useTake(id);
   const n = t?.items.length ?? 0;
-  return <main className="pg mid end"><span className="done"><Check strokeWidth={2.4} /></span><header><h1>Émission terminée</h1>{t && <p>{t.name && `${t.name.replace(/ \d{4}-\d\d-\d\d$/, '')}, `}{mmss(t.end - t.at)}, {n} {n > 1 ? 'fichiers' : 'fichier'}.</p>}</header><div className="duo"><Tile tap={fresh}><span className="ic"><Plus /></span><b>Nouvelle émission</b></Tile><Tile off={!airs || !can('studio.power')} tap={() => (act('off'), fresh())}><span className="ic"><Power /></span><b>Éteindre le studio</b>{w.power.mode === 'off' && <small>Déjà éteint</small>}</Tile></div></main>;
+  return <main className="pg mid end"><span className="done"><Check /></span><header><h1>Émission terminée</h1>{t && <p>{t.name && `${t.name.replace(/ \d{4}-\d\d-\d\d$/, '')}, `}{mmss(t.end - t.at)}, {n} {n > 1 ? 'fichiers' : 'fichier'}.</p>}</header><div className="duo"><Tile tap={fresh}><span className="ic"><Plus /></span><b>Nouvelle émission</b></Tile><Tile off={!airs || !can('studio.power')} tap={() => (act('off'), fresh())}><span className="ic"><Power /></span><b>Éteindre le studio</b>{w.power.mode === 'off' && <small>Déjà éteint</small>}</Tile></div></main>;
 }

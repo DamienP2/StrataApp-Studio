@@ -1,6 +1,6 @@
 // Le contrôle d'un studio (`/<studio>/control`) : une page par action, de l'allumage au dernier fichier.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Plus, Smartphone } from 'lucide-react';
+import { Plus, Smartphone } from './icons';
 import { useAwake } from '../guide/parts';
 import { placedLamps } from '../plateau/set';
 import type { View } from '../plateau/plateau';
@@ -11,7 +11,7 @@ import * as B from './begin';
 import * as H from './dress';
 import { CHAIN, CHAPS, pages, root, START } from './flow';
 import * as I from './image';
-import { Asking, C, cx, first, local, send, useShow, type Ctx, type Flow } from './kit';
+import { Asking, C, cx, first, local, Logo, send, useShow, type Ctx, type Flow } from './kit';
 import * as S from './shoot';
 import { useStudio } from './studio';
 import * as V from './videos';
@@ -36,14 +36,31 @@ function forced(w: State, f: Flow, stop: boolean): string {
 }
 
 export function Control() {
-  const { me, w, up, why, base, cur, fresh } = useStudio(false);
+  const { me, w, up, why, base, fresh } = useStudio();
   const [f, setF] = useState<Flow | null>(null);
   const flow = useRef<Flow>(START);
   const [stop, setStop] = useState(false);
   const [sel, setSel] = useState('');
   const [lamp, setLamp] = useState('');
   const mode = useRef('');
+  /** `bk` : on revient en arrière. */
+  const way = useRef('');
   useAwake();
+  // La lumière part du doigt.
+  useEffect(() => {
+    const hit = (e: PointerEvent) => {
+      const b = (e.target as HTMLElement).closest?.('button');
+      if (!b) return;
+      const r = b.getBoundingClientRect();
+      b.style.setProperty('--mx', `${e.clientX - r.left}px`);
+      b.style.setProperty('--my', `${e.clientY - r.top}px`);
+      b.classList.remove('hit');
+      void b.offsetWidth;
+      b.classList.add('hit');
+    };
+    addEventListener('pointerdown', hit, true);
+    return () => removeEventListener('pointerdown', hit, true);
+  }, []);
   const set = (b: Partial<Flow>) => {
     flow.current = { ...flow.current, ...b };
     setF(flow.current);
@@ -75,8 +92,10 @@ export function Control() {
   const at = must || (known && !['fichiers', 'fin'].includes(f.at) ? f.at : f.from && w.show ? 'pret' : 'emission');
   const pos = list.findIndex((x) => x[0] === at);
   const to = (id: string, b: Partial<Flow> = {}) => {
-    const s = cur.current?.show;
-    if (id === 'places' && s) setSel(local(s)[0]?.id ?? '');
+    if (id === 'places') setSel('');
+    if (id === 'ambiance') setLamp('');
+    const l = pages(w, flow.current).map((x) => x[0]);
+    way.current = l.indexOf(id) >= 0 && l.indexOf(id) < l.indexOf(at) ? 'bk' : '';
     set({ ...b, at: id });
   };
   const next = () => void fresh().then((n) => {
@@ -92,12 +111,14 @@ export function Control() {
   const nb = ['accueil', 'allumage', 'extinction', 'tests', 'confirmer', 'emission', 'decompte', 'antenne', 'terminer', 'fichiers', 'fin'].includes(at);
   const prev = list[pos - 1]?.[0];
   const back = f.edit ? () => to('pret', { edit: false }) : nb || !prev ? undefined : () => to(prev);
-  const x: Ctx = { ...base, f, set, say: (k, v) => set({ said: { ...flow.current.said, [k]: v } }), go: (id) => to(id, { edit: at === 'pret' }), next, back };
+  const say = (k: string, v: boolean) => set({ said: { ...flow.current.said, [k]: v } });
+  const bare = f.bare && !f.edit;
+  const x: Ctx = { ...base, f, set, say, bare, nil: bare && !f.said[`p:${at}`], did: () => void (flow.current.said[`p:${at}`] || say(`p:${at}`, true)), go: (id) => to(id, { edit: at === 'pret' }), next, back };
   const [k, ni] = at.split('-');
   const i = +(ni ?? 0);
   const P: Record<string, () => ReactNode> = {
     accueil: () => <B.Home />, allumage: () => <B.Boot />, extinction: () => <B.Boot end />, tests: () => <B.Tests />, confirmer: () => <B.Sure />, emission: () => <B.Show />, nom: () => <B.Name />, format: () => <B.Format />, duree: () => <B.Long />, combien: () => <B.Many />, qui: () => <B.Who i={i} />, anime: () => <B.Host />, lien: () => <B.Link i={i} />, places: () => <B.Seats sel={sel} pick={setSel} />,
-    ambiance: () => <I.Mood lamp={lamp || placedLamps(w.set)[0]?.id || ''} />, camera: () => <I.CamOf i={i} />, cadre: () => <I.Frame i={i} />, micro: () => <I.MicOf i={i} />, distance: () => <I.Far i={i} />,
+    ambiance: () => <I.Mood lamp={lamp} />, camera: () => <I.CamOf i={i} />, cadre: () => <I.Frame i={i} />, micro: () => <I.MicOf i={i} />, distance: () => <I.Far i={i} />,
     videos: () => <V.Videos />, choix: () => <V.Choose />, ou: () => <V.Where i={i} />, son: () => <V.Sound i={i} />, lancer: () => <V.Launch i={i} />, ecran: () => <V.Wall i={i} />,
     habillage: () => <H.Dressed />, style: () => <H.Look />, elements: () => <H.Els />, fonction: () => <H.Role i={i} />, titres: () => <H.Titles />, passage: () => <H.Passing />,
     flux: () => <S.Flux />, iso: () => <S.Isos />, enregistreurs: () => <S.Decks />, serveur: () => <S.Send />, realisation: () => <S.By />, direct: () => <S.Live />, destinations: () => <S.Dests />, modele: () => <S.Keep />,
@@ -110,9 +131,9 @@ export function Control() {
   return (
     <C.Provider value={{ ...x, next: at === 'fichiers' ? () => set({ at: 'fin' }) : next }}>
       <div className={cx('app', `k-${k}`, room && 'has')}>
-        {room && <Behind k={k} i={i} sel={sel} pick={setSel} lamp={lamp || placedLamps(w.set)[0]?.id || ''} light={setLamp} />}
-        {!run && <header className="top"><b>{base.place}</b><div className="prog">{CHAPS.map((n, j) => { const l = list.filter((y) => y[1] === j); const dn = l.filter((y) => list.indexOf(y) < pos).length; return <span key={n} className={j === chap ? 'on' : ''}><i><u style={{ width: `${j < chap ? 100 : j > chap ? 0 : ((dn + 1) / Math.max(1, l.length)) * 100}%` }} /></i>{j === chap && <em>{n}</em>}</span>; })}</div><Hour /></header>}
-        <div className="step" key={at}>{P[k]?.() ?? null}</div>
+        {room && <Behind k={k} i={i} sel={sel} pick={setSel} lamp={lamp} light={setLamp} />}
+        {!run && <header className="top"><b><Logo />{base.place}</b><div className="prog">{CHAPS.map((n, j) => { const l = list.filter((y) => y[1] === j); const dn = l.filter((y) => list.indexOf(y) < pos).length; return <span key={n} className={j === chap ? 'on' : ''}><i><u style={{ width: `${j < chap ? 100 : j > chap ? 0 : ((dn + 1) / Math.max(1, l.length)) * 100}%` }} /></i>{j === chap && <em>{n}</em>}</span>; })}</div><Hour /></header>}
+        <div className={cx('step', way.current)} key={at}>{P[k]?.() ?? null}</div>
         {!up && <p className="lost1">Studio ne répond pas</p>}
         {w.power.offAt && w.power.mode === 'on' && !w.roll && <div className="off1">Le studio va s’éteindre à {hm(w.power.offAt)}<button type="button" onClick={() => void send('POST', '/api/power', { what: 'stay' })}>Rester allumé</button></div>}
         <Asking />
@@ -125,16 +146,27 @@ const Hour = () => <time>{hm(useNow())}</time>;
 
 /** Le plateau, derrière les pages : on y assoit chacun, on y touche un projecteur. */
 function Behind({ k, i, sel, pick, lamp, light }: { k: string; i: number; sel: string; pick: (id: string) => void; lamp: string; light: (id: string) => void }) {
-  const { w, s, put } = useShow() as Ctx & { s: Doc | null };
+  const x = useShow() as Ctx & { s: Doc | null };
+  const { w, s, put, f, set } = x;
   const seats = k === 'places' && s;
+  // Seuls ceux qu'on a placés sont à table.
+  const table = seats && { ...s, people: s.people.filter((p) => B.sat(x, p.id)) };
   const VIEW: Record<string, Partial<View>> = {
     accueil: { turn: 40, tilt: 24, size: 5, cx: -0.42, cy: 0 }, allumage: { turn: 48, tilt: 27, size: 4.6, cx: 0, cy: -0.05 }, extinction: { turn: 48, tilt: 27, size: 4.6, cx: 0, cy: -0.05 }, confirmer: { turn: 56, tilt: 30, size: 4.4, cx: 0, cy: 0 },
     places: { turn: 45, tilt: 40, size: 5.3, cx: 0, cy: 0.12 }, ambiance: { turn: 45, tilt: 25, size: 7.9, cx: -0.02, cy: 0.07 }, ecran: { size: 5.6, cx: 0.05, cy: 0.2, tilt: 20, ...face(w, i) },
   };
   const sit = (n: number) => {
     const p = s?.people.find((x) => x.id === sel);
-    if (!s || !p || p.seat === n) return;
-    const o = s.people.find((x) => !x.remote && x.seat === n);
+    if (!s || !p) return;
+    const o = s.people.find((x) => x !== p && !x.remote && x.seat === n);
+    if (x.bare) {
+      // Celui qu'on déloge sans rien lui rendre est à replacer.
+      const said: Record<string, boolean> = { ...f.said, [`seat ${p.id}`]: true };
+      if (o && !B.sat(x, p.id)) said[`seat ${o.id}`] = false;
+      set({ said });
+      pick(local(s).find((y) => !said[`seat ${y.id}`])?.id ?? '');
+    }
+    if (p.seat === n) return;
     // La caméra et le micro vont avec la place.
     const plate = (x: typeof p) => ({ cam: x.cam, mic: x.mic, channel: x.channel, frame: x.frame, auto: x.auto, size: x.size, seat: x.seat ?? 0 });
     if (o) return void put({ people: s.people.map((x) => (x === p ? { ...x, ...plate(o) } : x === o ? { ...x, ...plate(p) } : x)) });
@@ -144,7 +176,7 @@ function Behind({ k, i, sel, pick, lamp, light }: { k: string; i: number; sel: s
     const left = { ...mine, cam: b.cam === undefined || b.cam === p.cam ? '' : p.cam, mic: b.mic === undefined || b.mic === p.mic ? '' : p.mic };
     void put({ people: s.people.map((x) => (x === p ? { ...x, ...b } : x)), free: [...s.free.filter((x) => x !== at), ...(left.cam || left.mic ? [left] : [])] });
   };
-  const tap = (id: string) => (id.startsWith('#') ? sit(+id.slice(1)) : sel && sel !== id ? sit(s?.people.find((p) => p.id === id)?.seat ?? 0) : pick(id));
+  const tap = (id: string) => (id.startsWith('#') ? sit(+id.slice(1)) : sel && sel !== id && s ? sit(s?.people.find((p) => p.id === id)?.seat ?? 0) : pick(id));
   const names = (id: string) => {
     if (!seats) return null;
     if (id.startsWith('#')) return <button type="button" className="pfree" aria-label={`Place ${id.slice(1)}`} onClick={() => tap(id)}><Plus /></button>;
@@ -155,7 +187,7 @@ function Behind({ k, i, sel, pick, lamp, light }: { k: string; i: number; sel: s
   const looks = s && look ? look.map((l) => ({ ...l, level: s.levels[l.fixture] ?? l.level })) : (look ?? null);
   const lamps = placedLamps(w.set);
   const tags = k === 'ambiance' && w.lights?.each ? lamps.map((l) => { const v = I.lampAt(s, look, l.id); return { key: l.id, at: [l.x, l.kind === 'tube' ? 2.05 : l.y + 0.12, l.z] as [number, number, number], node: <button type="button" aria-label={`Projecteur, ${v} %`} style={{ '--l': v } as never} className={`ltag${lamp === l.id ? ' on' : ''}${v ? '' : ' off'}`} onClick={() => light(l.id)}><b>{v || 'Off'}</b></button> }; }) : [];
-  return <Room c="bgr" set={w.set} sits={seats ? sitsOf(s!, w.set, true) : []} looks={looks} walls={k === 'accueil' ? [] : w.walls} view={VIEW[k]} state={k === 'places' ? { focus: sel, lamps: false } : k === 'ambiance' ? { lamps: true, pick: lamp } : k === 'ecran' ? { screen: w.walls[i]?.id, lamps: false } : { lamps: true }} tags={tags} names={seats ? names : undefined} free={k === 'places'} onPick={(h) => (h?.kind === 'seat' && seats ? tap(h.id) : h?.kind === 'lamp' && k === 'ambiance' && light(h.id))} />;
+  return <Room c="bgr" set={w.set} sits={table ? sitsOf(table, w.set, true) : []} looks={looks} walls={k === 'accueil' ? [] : w.walls} view={VIEW[k]} state={k === 'places' ? { focus: sel, lamps: false } : k === 'ambiance' ? { lamps: true, pick: lamp } : k === 'ecran' ? { screen: w.walls[i]?.id, lamps: false } : { lamps: true }} tags={tags} names={seats ? names : undefined} free={k === 'places'} onPick={(h) => (h?.kind === 'seat' && seats ? tap(h.id) : h?.kind === 'lamp' && k === 'ambiance' && light(h.id))} />;
 }
 /** De quel côté regarder pour voir cet écran en face. */
 const face = (w: State, i: number): Partial<View> => {

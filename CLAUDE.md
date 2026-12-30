@@ -27,8 +27,9 @@ Rust (axum) + React (`web/`, @strata/ui). Textes et commits en français.
 - `web/src/plateau/` : le plateau en 3D, copie de `web/src/settings/studios/plateau/` du Core (à changer là-bas d'abord) ;
   `web/src/Room.tsx` le remplit.
 - `web/src/main.tsx` choisit la page par l'adresse (`/<studio>/control`, `/regie`, `/retour`). `touch/` : le contrôle (`Control.tsx` enchaîne les pages ; `begin`,
-  `image`, `videos`, `dress`, `shoot` les dessinent, avec `kit.tsx`) et la régie (`Regie.tsx`). `Desk.tsx` : `Prepare`,
-  `Takes`, `Setup`, avec les styles de @strata/ui.
+  `image`, `videos`, `dress`, `shoot` les dessinent, avec `kit.tsx`). Rien n'y est choisi d'avance (`nil`, `useChoice`) et
+  rien n'avance seul : « Continuer » attend une réponse. `Desk.tsx` : la régie, avec les styles de @strata/ui (`Regie.tsx`, une
+  seule page, ses fenêtres dans `Dialogs.tsx` ; `Takes`, `Setup`). Les images y restent entières, sans coins arrondis.
 
 ## Essais
 

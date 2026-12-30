@@ -16,7 +16,7 @@ La réalisation automatique d'une émission de plateau : Studio écoute les micr
     enregistreurs, et le serveur où ils partent ; la réalisation, le direct ; garder l'émission en modèle. Puis le
     décompte, l'antenne, la fin, les fichiers. Depuis « Tout est prêt », chaque réponse se change.
   - **La régie** (`/<nom du studio>/regie`) : le programme, les caméras, ce que l'IA décide et pourquoi, et tous les
-    réglages de l'émission ; « Préparer » et « Enregistrements » y sont aussi.
+    réglages de l'émission, sur une seule page, avant et pendant le tournage ; « Enregistrements » est à côté.
   - **L'écran de retour** (`/<nom du studio>/retour`) : la personne qu'on essaie et la consigne, le décompte, le programme,
     le temps restant. Il sort aussi en vidéo (SDI, NDI, 2110), ou à une adresse publique (`/<nom>/retour/<code>`, qui se
     change dans le Core).
@@ -35,7 +35,7 @@ La réalisation automatique d'une émission de plateau : Studio écoute les micr
   (copiés dans l'émission). Jingle et In coupent les micros, Off les laisse ouverts et baisse le son, Fond et Image n'ont
   pas de son. Ils se lancent à l'antenne ou sur un écran du plateau, une fois ou en boucle ; un écran du plateau est une
   sortie du studio, reliée dans le Routage, et revient seul à son fond.
-- **Préparer** : qui est à table, sa caméra, son micro ; les invités à distance ; ce qui s'enregistre, se diffuse, et
+- **Les réglages d'une émission** : qui est à table, sa caméra, son micro ; les invités à distance ; ce qui s'enregistre, se diffuse, et
   l'habillage. Une liste vérifie tout, et un essai fait parler chacun à son tour. Une émission se reprend d'une fois
   sur l'autre.
 - **La réalisation** : automatique (rythme posé, normal ou vif) ou manuelle ; prendre la main sur le mélangeur ou dans la

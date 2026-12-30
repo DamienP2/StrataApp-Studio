@@ -1,13 +1,12 @@
-// Ce que la tablette et la régie partagent : le studio, ce que je peux, et de quoi changer l'émission.
+// Le studio de cette tablette, ce qu'elle peut, et de quoi changer l'émission.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, follow, nameRoom, report, setRoom, whyNot } from '../api';
+import { api, follow, report, setRoom, whyNot } from '../api';
 import { connect } from '../live';
 import type { Me, Person, Right, Show, State } from '../types';
 import { setClock } from '../util';
 import type { Ctx } from './kit';
 
-/** `desk` : c'est la page de la régie. */
-export function useStudio(desk: boolean) {
+export function useStudio() {
   const [me, setMe] = useState<Me | null>(null);
   const [w, show] = useState<State | null>(null);
   const [up, setUp] = useState(true);
@@ -20,10 +19,9 @@ export function useStudio(desk: boolean) {
     const ask = () => void api<Me>('GET', '/api/me').then((m) => {
       if (!on) return;
       setRoom(m.studio);
-      if (desk) nameRoom(m);
       setMe(m);
       connect();
-      off = follow(setW, setUp, desk);
+      off = follow(setW, setUp);
     }, (e: Error) => on && (setUp(false), setWhy(whyNot(e.message)), setTimeout(ask, 2500)));
     ask();
     return () => ((on = false), off());
@@ -36,8 +34,11 @@ export function useStudio(desk: boolean) {
     told.current = Math.max(w.told.at(-1)?.[0] ?? 0, told.current ?? 0);
   }, [w?.told]);
   const does = useMemo(() => {
+    /** Le dernier changement parti : la suite l'attend. */
+    let sent: Promise<unknown> = Promise.resolve();
     /** L'état de cet instant : après un changement, la page suivante en dépend. */
     const fresh = async () => {
+      await sent;
       const r = await api<{ now: number; state: State }>('GET', '/api/state?v=');
       setClock(r.now, r.state.zone);
       setW(r.state);
@@ -48,7 +49,9 @@ export function useStudio(desk: boolean) {
       if (!s) return false;
       setW({ ...cur.current!, show: { ...s, ...b } });
       try {
-        await api('PATCH', `/api/shows/${s.id}`, b);
+        const p = api('PATCH', `/api/shows/${s.id}`, b);
+        sent = p.catch(() => {});
+        await p;
         return true;
       } catch (e) {
         report(e);

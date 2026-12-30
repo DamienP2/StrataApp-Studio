@@ -1,13 +1,14 @@
 // Les pièces du contrôle tactile : la page, ses choix, une image et une voix en direct.
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Check, VideoOff } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, VideoOff } from './icons';
+import logo from './logo.svg';
 import { api, report } from '../api';
 import { initials, short } from '../bits';
 import { heard, meter, useView } from '../live';
 import type { Input, Person, Right, Show, State } from '../types';
 
 /** Ce que la tablette retient, que le serveur ne sait pas : la page, d'où vient l'émission, les réponses « non ». */
-export interface Flow { at: string; from: '' | 'new' | 'model' | 'plan'; said: Record<string, boolean>; edit: boolean; take: string; /** L'émission du parcours. */ show: string }
+export interface Flow { at: string; from: '' | 'new' | 'model' | 'plan'; /** Jamais réglée : rien n'y est choisi d'avance. */ bare: boolean; said: Record<string, boolean>; edit: boolean; take: string; /** L'émission du parcours. */ show: string }
 export interface Ctx {
   w: State;
   s: Show | null;
@@ -25,6 +26,12 @@ export interface Ctx {
   /** La page suivante, une fois l'état du serveur à jour. */
   next: () => void;
   back?: () => void;
+  /** Une émission jamais réglée, pas en retouche : ce que le serveur propose ne se montre pas comme un choix. */
+  bare: boolean;
+  /** Rien n'est encore choisi sur cette page. */
+  nil: boolean;
+  /** Cette page a sa réponse. */
+  did: () => void;
 }
 export const C = createContext<Ctx>(null!);
 export const use = () => useContext(C);
@@ -32,25 +39,50 @@ export const use = () => useContext(C);
 export const useShow = () => { const x = use(); return { ...x, s: x.s! }; };
 export const cx = (...l: (string | false | undefined | null)[]) => l.filter(Boolean).join(' ');
 
-/** Une page : une question, sa réponse, et la suite toujours au même endroit. */
-export function Page({ t, s, next = 'Continuer', on, off, none, c = '', children }: { t?: ReactNode; s?: ReactNode; next?: ReactNode; on?: () => void; off?: boolean; none?: boolean; c?: string; children?: ReactNode }) {
+/** Une page : une question, sa réponse, et la suite toujours au même endroit. Rien n'avance seul : `off`, la suite attend
+ *  un choix, et la toucher montre où il se fait. */
+export function Page({ t, s, next = 'Continuer', on, off, c = '', children }: { t?: ReactNode; s?: ReactNode; next?: ReactNode; on?: () => void; off?: boolean; c?: string; children?: ReactNode }) {
   const x = use();
+  const [gone, setGone] = useState(false);
+  const due = useRef(0);
+  useEffect(() => () => clearTimeout(due.current), []);
+  const go = () => {
+    const app = document.querySelector<HTMLElement>('.app');
+    if (off) {
+      app?.classList.remove('ask1');
+      void app?.offsetWidth;
+      return app?.classList.add('ask1');
+    }
+    if (gone) return;
+    navigator.vibrate?.(8);
+    setGone(true);
+    due.current = window.setTimeout(() => {
+      (on ?? x.next)();
+      // Refusé, on est resté sur la page.
+      due.current = window.setTimeout(() => setGone(false), 700);
+    }, 180);
+  };
   return <><main className={cx('pg', c)}>{t && <header><h1>{t}</h1>{s && <p>{s}</p>}</header>}{children}</main>
-    {(x.back || !none) && <footer className="ft">{x.back ? <button type="button" className="rd" aria-label="Retour" onClick={x.back}><ArrowLeft /></button> : <i />}{!none && <button type="button" className="go" disabled={off} onClick={on ?? x.next}>{x.f.edit ? 'Valider' : next}{x.f.edit ? <Check /> : <ArrowRight />}</button>}</footer>}</>;
+    <footer className="ft">{x.back ? <button type="button" className="rd" aria-label="Retour" onClick={x.back}><ArrowLeft /></button> : <i />}<button type="button" className={cx('go', off && 'off', gone && 'gone')} aria-disabled={!!off} onClick={go}><i className="fl" /><span>{x.f.edit ? 'Valider' : next}</span><em>{x.f.edit ? <Check /> : <ArrowRight />}</em></button></footer></>;
 }
-export const Tile = ({ on, c, s, tap, off, children }: { on?: boolean; c?: string; s?: CSSProperties; tap?: () => void; off?: boolean; children: ReactNode }) => <button type="button" className={cx('tl', on && 'on', c)} aria-pressed={!!on} disabled={off} style={s} onClick={tap}>{children}<span className="ck"><Check strokeWidth={3} /></span></button>;
+export const Logo = () => <img className="logo" src={logo} alt="" />;
+export const Tile = ({ on, c, s, tap, off, children }: { on?: boolean; c?: string; s?: CSSProperties; tap?: () => void; off?: boolean; children: ReactNode }) => <button type="button" className={cx('tl', on && 'on', c)} aria-pressed={!!on} disabled={off} style={s} onClick={tap}>{children}<span className="ck"><svg viewBox="0 0 16 16"><path d="M3.4 8.4l3 3 6.2-6.6" /></svg></span></button>;
 
-/** Une question à deux ou trois réponses : on touche, et on avance. */
-export function Pick<T>({ l, v, on }: { l: { v: T; t: string; s?: string; i: ReactNode; off?: boolean }[]; v?: T; on: (v: T) => void }) {
-  const [hit, setHit] = useState<T>();
-  return <div className="duo">{l.map((o) => <Tile key={o.t} off={o.off} on={hit === undefined ? v === o.v : hit === o.v} tap={() => { if (hit !== undefined) return; setHit(() => o.v); setTimeout(() => (on(o.v), setHit(undefined)), 300); }}><span className="ic">{o.i}</span><b>{o.t}</b>{o.s && <small>{o.s}</small>}</Tile>)}</div>;
+/** Un choix qui part avec « Continuer » : `v`, rien tant qu'on n'a pas touché ; `go`, à étaler sur la page. */
+export function useChoice<T>(real: T | undefined, save: (v: T) => Promise<boolean>, nil?: boolean, mark?: () => void) {
+  const x = use();
+  const [v, set] = useState<T | undefined>((nil ?? x.nil) ? undefined : real);
+  const on = () => void (v !== undefined && save(v).then((ok) => ok && ((mark ?? x.did)(), x.next())));
+  return { v, set: (n: T) => set(() => n), go: { off: v === undefined, on } };
 }
+/** Une question à deux ou trois réponses : on touche, puis on continue. */
+export const Pick = <T,>({ l, v, on }: { l: { v: T; t: string; s?: string; i: ReactNode; off?: boolean }[]; v?: T; on: (v: T) => void }) => <div className={cx('duo', v !== undefined && 'has1')}>{l.map((o) => <Tile key={o.t} off={o.off} on={v === o.v} tap={() => on(o.v)}><span className="ic">{o.i}</span><b>{o.t}</b>{o.s && <small>{o.s}</small>}</Tile>)}</div>;
 
 /** Le nom d'un projecteur, sans son mode. */
 export const lampName = (w: State, i: number) => w.set.lights.fixtures[i]?.model?.replace(/\s*\(.*\)/, '').split(' / ')[0] || `Projecteur ${i + 1}`;
 export const unnamed = (n: string) => /^Place \d+$/.test(n);
 export const first = (p: Person | undefined, i = 0) => (!p || unnamed(p.name) ? `Personne ${i + 1}` : p.name.trim().split(/\s+/)[0]);
-export const Av = ({ n, i, c }: { n: string; i: number; c?: string }) => <span className={cx('av', c)}>{unnamed(n) || !n ? i + 1 : initials(n)}</span>;
+export const Av = ({ n, i, c }: { n: string; i: number; c?: string }) => <span className={cx('av', c)} data-k={i % 5}>{unnamed(n) || !n ? i + 1 : initials(n)}</span>;
 
 /** Une image en direct ; sans elle, son signe. */
 export function Img({ id, big, c }: { id?: string | null; big?: boolean; c?: string }) {
@@ -168,6 +200,8 @@ export interface MicChoice { key: string; mic: string; channel: number; name: st
 export const mics = (w: State): MicChoice[] => w.inputs.filter((i) => i.audio && ['camera', 'source'].includes(i.kind)).sort((a: Input, b: Input) => +a.video - +b.video).flatMap((i) => (i.channels > 2 ? Array.from({ length: Math.min(16, i.channels) }, (_, k) => ({ key: `${i.id} ${k + 1}`, mic: i.id, channel: k + 1, name: `${short(w, i)}, voie ${k + 1}` })) : [{ key: `${i.id} 0`, mic: i.id, channel: 0, name: short(w, i) }]));
 /** Les micros proposés : le son des caméras seulement s'il n'y a rien d'autre, ou s'il sert déjà. */
 export const own = (w: State, s: Show): MicChoice[] => { const l = mics(w); const real = l.filter((m) => !w.inputs.find((i) => i.id === m.mic)?.video); return real.length ? l.filter((m) => real.includes(m) || s.people.some((p) => micKey(p) === m.key)) : l; };
+/** Quelqu'un a déjà répondu à cette page : sinon, ce qu'il a ne vient que du serveur. */
+export const told = (x: { bare: boolean; f: Flow }, page: string, i: number) => !x.bare || !!x.f.said[`p:${page}-${i}`];
 export const micKey = (p: Person) => `${p.mic} ${p.channel}`;
 export const HERE = 'strata';
 /** Les flux qui s'enregistrent, et où chacun peut aller. */
