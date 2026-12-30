@@ -14,6 +14,7 @@ mod engine;
 mod feeds;
 mod finish;
 mod gear;
+mod gpu;
 mod guide;
 mod hub;
 mod insert;
@@ -36,6 +37,7 @@ mod scale;
 mod screen;
 mod sony;
 mod speech;
+mod spool;
 mod strata;
 mod takes;
 mod user;
@@ -125,6 +127,8 @@ pub struct App {
     pub dests: dests::Dests,
     pub takes: takes::Takes,
     pub roll: Mutex<Option<takes::Roll>>,
+    /// Un tournage se prépare : ses fichiers s'ouvrent.
+    pub starting: AtomicBool,
     pub guide: Mutex<guide::Guide>,
     /// Ce qu'a dit chaque micro (l'entrée, le canal).
     pub ears: Mutex<HashMap<(String, u8), guide::Tape>>,
@@ -188,6 +192,7 @@ impl App {
             dests: Default::default(),
             takes: takes::Takes::open(takes),
             roll: Default::default(),
+            starting: Default::default(),
             guide: Default::default(),
             ears: Default::default(),
             day: Default::default(),

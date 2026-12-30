@@ -301,10 +301,11 @@ pub fn tall_width(v: &Video) -> usize {
 }
 
 /// Le fil appelant en temps réel, à la priorité que donne le Core aux fils de cadence (`STRATA_RT_PRIORITY`) ; pas
-/// permis, il reste tel quel.
+/// permis, il passe au moins devant les encodeurs.
 pub fn realtime() {
     let given = std::env::var("STRATA_RT_PRIORITY").ok().and_then(|v| v.trim().parse::<i32>().ok());
     let off = std::env::var("STRATA_NO_REALTIME").is_ok_and(|v| !v.is_empty() && v != "0");
+    crate::rec::ahead(-10);
     let Some(sched_priority) = given.filter(|p| !off && (1..=99).contains(p)) else { return };
     let p = libc::sched_param { sched_priority };
     // SAFETY: a system call on the calling thread, with an initialised argument; its children do not inherit it.

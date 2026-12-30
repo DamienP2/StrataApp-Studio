@@ -884,9 +884,7 @@ fn go(app: &Arc<App>, d: Do, live: bool) -> Result<(), String> {
         }
         Do::Start => guide::count(app, Hand::default(), by, live),
         Do::Cancel => {
-            if !app.rolling() {
-                guide::uncount(app);
-            }
+            guide::uncount(app);
             Ok(())
         }
         Do::Cut(cam) => engine::cut(app, &cam),

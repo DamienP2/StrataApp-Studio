@@ -11,7 +11,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError},
+        mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -23,6 +23,7 @@ use strata_mxl::{sync::Avail, Follow, Mxl, Video};
 use crate::{
     feeds::flow_uuid,
     mix::tall_width,
+    spool::Spool,
     voice::{mono, Ear},
 };
 
@@ -42,6 +43,10 @@ pub struct Job {
     end: AtomicU64,
     /// Les images qui n'étaient pas là : la précédente est répétée.
     pub lost: AtomicU64,
+    /// Parmi elles, celles que l'encodeur n'a pas pu prendre (plus de mémoire ni de disque pour les garder).
+    pub late: AtomicU64,
+    /// Celles qui attendent l'encodeur.
+    pub waiting: AtomicU64,
     /// Pourquoi il s'est arrêté tout seul.
     pub error: Mutex<Option<String>>,
     pub done: AtomicBool,
@@ -117,8 +122,38 @@ fn filter(p: &Value, v: &Video, tall: bool) -> String {
     f.join(",")
 }
 
+/// Qui encode : une carte graphique, ou le processeur à cette vitesse (`-preset` de x264).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum By {
+    Card(u64),
+    Cpu(&'static str),
+}
+
+/// Comment un fichier s'encode : son profil, par qui, et les images gardées en mémoire.
+#[derive(Clone, Copy)]
+pub struct How<'a> {
+    pub profile: Option<&'a Value>,
+    pub by: By,
+    pub most: usize,
+}
+
+/// La vitesse des encodeurs quand `n` fichiers se font ensemble sur `cores` cœurs : chacun en prend près d'un. Il en
+/// reste pour le programme et les autres plugins.
+pub fn pace(n: usize, cores: usize) -> &'static str {
+    match n as f32 * 0.9 / cores.max(1) as f32 {
+        x if x <= 0.4 => "veryfast",
+        x if x <= 0.7 => "superfast",
+        _ => "ultrafast",
+    }
+}
+
+/// Ce profil peut-il aller sur une carte graphique ? Les cartes récentes ne font plus d'entrelacé.
+pub fn cardable(p: &Value) -> bool {
+    h264(p) && still(p)
+}
+
 /// Les réglages du profil, sans son filtre ; un MP4 ou un MOV en fragments, lisible même coupé net.
-pub fn output(p: &Value) -> Vec<String> {
+pub fn output(p: &Value, by: By) -> Vec<String> {
     let mut l = p["ffmpeg"].as_array().into_iter().flatten().filter_map(Value::as_str).peekable();
     let mut o: Vec<String> = Vec::new();
     while let Some(a) = l.next() {
@@ -128,7 +163,15 @@ pub fn output(p: &Value) -> Vec<String> {
             }
             "-preset" => {
                 l.next();
-                o.extend(["-preset".into(), "veryfast".into()]);
+                match by {
+                    By::Cpu(speed) => o.extend(["-preset".into(), speed.into()]),
+                    By::Card(n) => o.extend(["-preset".into(), "p4".into(), "-gpu".into(), n.to_string()]),
+                }
+            }
+            "libx264" if matches!(by, By::Card(_)) => o.push("h264_nvenc".into()),
+            "-minrate" if matches!(by, By::Card(_)) => {
+                l.next();
+                o.extend(["-rc".into(), "cbr".into()]);
             }
             _ => o.push(a.into()),
         }
@@ -141,7 +184,7 @@ pub fn output(p: &Value) -> Vec<String> {
     o
 }
 
-fn args(pic: Option<&Pic>, sound: bool, p: Option<&Value>) -> Vec<String> {
+fn args(pic: Option<&Pic>, sound: bool, p: Option<&Value>, by: By) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostats", "-y"].map(String::from).to_vec();
     let mut add = |l: &[&str]| a.extend(l.iter().map(|s| s.to_string()));
     let pcm = |n: &'static str| {
@@ -167,7 +210,7 @@ fn args(pic: Option<&Pic>, sound: bool, p: Option<&Value>) -> Vec<String> {
         match p {
             Some(p) => {
                 // Un micro reste sur un canal.
-                let mut o = output(p);
+                let mut o = output(p, by);
                 if let Some(i) = o.iter().position(|x| x == "-ac") {
                     o[i + 1] = "1".into();
                 }
@@ -205,7 +248,7 @@ fn args(pic: Option<&Pic>, sound: bool, p: Option<&Value>) -> Vec<String> {
     }
     if let Some(p) = p {
         add(&["-vf", &filter(p, v, tall)]);
-        a.extend(output(p));
+        a.extend(output(p, by));
     }
     a
 }
@@ -224,7 +267,12 @@ struct Started {
 
 fn launch(args: &[String], file: &Path, sound: bool) -> Result<Started, String> {
     let mut c = Command::new("ffmpeg");
-    c.args(args).arg(file).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
+    c.env("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
+        .args(args)
+        .arg(file)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
     let mut second = None;
     let mut keep = None;
     if sound {
@@ -258,7 +306,7 @@ fn launch(args: &[String], file: &Path, sound: bool) -> Result<Started, String> 
     // Les encodeurs passent après le programme.
     // SAFETY: setpriority on the process just started.
     unsafe {
-        libc::setpriority(libc::PRIO_PROCESS, child.id(), 5);
+        libc::setpriority(libc::PRIO_PROCESS, child.id(), 15);
     }
     let stdin = child.stdin.take().ok_or("no pipe")?;
     widen(&stdin);
@@ -283,12 +331,12 @@ fn index_ns(i: u64, r: (u64, u64)) -> u64 {
 /// Une image et son grain.
 pub type Shot = (u64, Arc<Vec<u8>>);
 
-/// Ce qu'un encodeur peut avoir de retard sans rien perdre : une seconde.
+/// Ce que l'image verticale peut attendre avant sa file : une seconde.
 pub const SPARE: usize = 25;
 
 /// Lit les images d'un flux, chacune à son heure, jusqu'à la fin ; celles qui manquent sont sautées. L'encodeur en
-/// retard n'arrête pas la lecture : ce qu'il ne prend pas est perdu, la suite non.
-fn read(mxl: &Mxl, flow: &str, v: &Video, late: u64, from: u64, job: &Job, to: SyncSender<Shot>) {
+/// retard n'arrête pas la lecture : elles l'attendent dans la file.
+fn read(mxl: &Mxl, flow: &str, v: &Video, late: u64, from: u64, job: &Job, to: &Spool) {
     let Some(id) = flow_uuid(flow) else { return };
     let mut f = Follow::new(id);
     let (step, rate) = beat(v);
@@ -312,8 +360,8 @@ fn read(mxl: &Mxl, flow: &str, v: &Video, late: u64, from: u64, job: &Job, to: S
                         None => Arc::new(Vec::new()),
                     };
                     let ok = Arc::get_mut(&mut b).is_some_and(|b| r.grain_into(i, b) && b.len() == len);
-                    if ok && matches!(to.try_send((i, b.clone())), Err(TrySendError::Disconnected(_))) {
-                        return;
+                    if ok && !to.push((i, b.clone())) {
+                        job.late.fetch_add(1, Ordering::Relaxed);
                     }
                     used.push(b);
                     break;
@@ -337,7 +385,7 @@ fn beat(v: &Video) -> (u64, (u64, u64)) {
 /// Donne les images à l'encodeur, chacune à sa place : à celle qui manque, la précédente est répétée et comptée. Le
 /// fichier garde ainsi la durée exacte de l'émission.
 fn write(
-    rx: &Receiver<Shot>,
+    mut next: impl FnMut(Duration) -> Result<Shot, RecvTimeoutError>,
     v: &Video,
     (late, from): (u64, u64),
     blank: &[u8],
@@ -350,7 +398,7 @@ fn write(
     let mut last: Option<Arc<Vec<u8>>> = None;
     let mut put = |b: &[u8], times: u64| (0..times).try_for_each(|_| to.write_all(b));
     loop {
-        let got = rx.recv_timeout(Duration::from_millis(200));
+        let got = next(Duration::from_millis(200));
         // La fin demandée : ce qui la dépasse n'est pas de l'émission.
         let stop = job.end.load(Ordering::SeqCst);
         let end = match stop {
@@ -386,6 +434,14 @@ fn write(
 pub fn align(t: u64, v: &Video) -> u64 {
     let (_, rate) = beat(v);
     index_ns(strata_mxl::grain_at(t, rate, v.interlaced), rate)
+}
+
+/// Ce fil passe avant les encodeurs : une image lue trop tard n'existe plus, un encodeur peut attendre.
+pub fn ahead(nice: i32) {
+    // SAFETY: setpriority on the calling thread; refused without the right to, which changes nothing.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t, nice);
+    }
 }
 
 fn black(v: &Video) -> Vec<u8> {
@@ -474,15 +530,18 @@ pub fn start(
     file: PathBuf,
     pic: Option<Pic>,
     snd: Option<Snd>,
-    profile: Option<&Value>,
+    how: How,
     from: u64,
     ended: impl FnOnce(&Job, Option<String>) + Send + 'static,
 ) -> Result<Arc<Job>, String> {
+    let How { profile, by, most } = how;
     let both = pic.is_some() && snd.is_some();
-    let st = launch(&args(pic.as_ref(), snd.is_some(), profile), &file, both)?;
+    let st = launch(&args(pic.as_ref(), snd.is_some(), profile, by), &file, both)?;
     let job = Arc::new(Job {
         end: AtomicU64::new(0),
         lost: AtomicU64::new(0),
+        late: AtomicU64::new(0),
+        waiting: AtomicU64::new(0),
         error: Mutex::default(),
         done: AtomicBool::new(false),
     });
@@ -490,6 +549,7 @@ pub fn start(
     let run = move || {
         let Started { mut child, mut first, second } = st;
         let err = child.stderr.take();
+        let line = Spool::new(&file, most);
         // Lu à part : un ffmpeg bavard ne se bloque pas.
         let said = std::thread::spawn(move || {
             let mut t = String::new();
@@ -499,22 +559,42 @@ pub fn start(
             t.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(300).collect::<String>()
         });
         std::thread::scope(|s| {
-            let (j, m) = (&*j, &*m);
+            let (j, m, line) = (&*j, &*m, &line);
             if let (Some(mut to), Some(snd)) = (second, snd.as_ref()) {
                 let (tx, rx) = sync_channel(AHEAD);
                 s.spawn(move || drop(sounds(m, snd, from, j, &mut Later(tx))));
                 s.spawn(move || drop(rx.iter().try_for_each(|b: Vec<u8>| to.write_all(&b))));
             }
-            let _ = match (&pic, &snd) {
+            let next = |most: Duration| {
+                j.waiting.store(line.waiting() as u64, Ordering::Relaxed);
+                line.next(most)
+            };
+            let _ = match (pic, &snd) {
                 (Some(Pic::Flow(f, v, late)), _) => {
-                    let (tx, rx) = sync_channel(SPARE);
-                    s.spawn(move || read(m, f, v, *late, from, j, tx));
-                    let blank = black(v);
-                    write(&rx, v, (*late, from), &blank, || m.now_ns(), j, &mut first)
+                    s.spawn(move || {
+                        ahead(-5);
+                        read(m, &f, &v, late, from, j, line);
+                        line.close();
+                    });
+                    write(next, &v, (late, from), &black(&v), || m.now_ns(), j, &mut first)
                 }
                 (Some(Pic::Tall(rx, v)), _) => {
-                    let blank = [128u8, 16].repeat(tall_width(v) * v.height as usize);
-                    write(rx, v, (0, from), &blank, || m.now_ns(), j, &mut first)
+                    let blank = [128u8, 16].repeat(tall_width(&v) * v.height as usize);
+                    // Le programme n'attend jamais : ses images passent dans la file à part.
+                    s.spawn(move || {
+                        while !j.over(m.now_ns().saturating_sub(1_000_000_000)) {
+                            match rx.recv_timeout(Duration::from_millis(200)) {
+                                Ok(x) => {
+                                    let kept = line.push(x);
+                                    j.late.fetch_add(!kept as u64, Ordering::Relaxed);
+                                }
+                                Err(RecvTimeoutError::Disconnected) => break,
+                                Err(RecvTimeoutError::Timeout) => {}
+                            }
+                        }
+                        line.close();
+                    });
+                    write(next, &v, (0, from), &blank, || m.now_ns(), j, &mut first)
                 }
                 (None, Some(snd)) => sounds(m, snd, from, j, &mut first),
                 (None, None) => Ok(()),
@@ -564,14 +644,21 @@ mod tests {
     #[test]
     fn a_missing_picture_is_repeated_and_the_length_is_right() {
         let v = Video { width: 48, height: 2, rate: (25, 1), interlaced: true };
-        let job = |end: u64| Job { end: end.into(), lost: 0.into(), error: Mutex::default(), done: false.into() };
+        let job = |end: u64| Job {
+            end: end.into(),
+            lost: 0.into(),
+            late: 0.into(),
+            waiting: 0.into(),
+            error: Mutex::default(),
+            done: false.into(),
+        };
         // Des images d'un octet, aux grains 102, 106 et 108 ; départ à 2 s (grain 100), fin à 2,2 s (110).
         let one = |l: &[u64]| {
             let (tx, rx) = sync_channel(SPARE);
             l.iter().for_each(|i| tx.send((*i, Arc::new(vec![*i as u8]))).unwrap());
             let (j, mut out) = (job(2_200_000_000), Vec::new());
             drop(tx);
-            write(&rx, &v, (0, 2_000_000_000), &[0], || 0, &j, &mut out).unwrap();
+            write(|t| rx.recv_timeout(t), &v, (0, 2_000_000_000), &[0], || 0, &j, &mut out).unwrap();
             (out, j.lost.load(Ordering::Relaxed))
         };
         assert_eq!(one(&[98, 102, 106, 108]), (vec![102, 102, 102, 106, 108], 2));
@@ -605,6 +692,18 @@ mod tests {
     }
 
     #[test]
+    fn who_encodes() {
+        assert_eq!(
+            [pace(2, 8), pace(6, 8), pace(9, 8), pace(1, 0)],
+            ["veryfast", "superfast", "ultrafast", "ultrafast"]
+        );
+        let say = |by| output(&web(), by).join(" ");
+        assert!(say(By::Cpu("superfast")).contains("-c:v libx264 -preset superfast"));
+        assert!(say(By::Card(1)).contains("-c:v h264_nvenc -preset p4 -gpu 1 -pix_fmt yuv420p -b:v 8M"));
+        assert!(cardable(&web()) && !cardable(&xdcam()));
+    }
+
+    #[test]
     fn interlaced_or_not() {
         assert_eq!(filter(&xdcam(), &HD, false), "setfield=tff,scale=1920:1080:interl=1");
         assert_eq!(filter(&web(), &HD, false), "setfield=tff,bwdif=mode=send_frame:parity=tff,scale=1920:1080");
@@ -620,7 +719,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.mp4");
         let pic = Pic::Flow("x".into(), HD, 0);
-        let mut s = launch(&args(Some(&pic), true, Some(&web())), &file, true).unwrap();
+        let mut s = launch(&args(Some(&pic), true, Some(&web()), By::Cpu("veryfast")), &file, true).unwrap();
         let mut second = s.second.take().unwrap();
         let t = std::thread::spawn(move || second.write_all(&vec![0u8; 48_000 * 8]));
         let line = strata_mxl::v210_stride(1920);

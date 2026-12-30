@@ -284,6 +284,9 @@ pub fn count(app: &Arc<App>, hand: Hand, by: String, live: bool) -> Result<(), S
         app.out.prepare(app)?;
     }
     crate::power::ready(app);
+    // La carte graphique est essayée avant le départ.
+    let a = app.clone();
+    std::thread::spawn(move || drop(crate::gpu::ask(&a, "Essai")));
     {
         let mut g = app.guide.lock().unwrap();
         if g.count.is_some() {
@@ -306,14 +309,18 @@ pub fn count(app: &Arc<App>, hand: Hand, by: String, live: bool) -> Result<(), S
             }
             dests::ahead(&app, true);
         }
-        // Les fichiers partent 400 ms après l'ordre.
-        std::thread::sleep(Duration::from_millis((at - 400 - now_ms()).max(0) as u64));
+        // Les fichiers s'ouvrent un peu avant leur première image.
+        std::thread::sleep(Duration::from_millis((at - takes::LEAD - now_ms()).max(0) as u64));
         if app.guide.lock().unwrap().count != Some((at, live)) {
             return;
         }
-        let r = takes::start(&app, &hand, &by, Some(live));
+        let r = takes::start(&app, &hand, &by, Some(live), at);
         std::thread::sleep(Duration::from_millis((at - now_ms()).max(0) as u64));
-        app.guide.lock().unwrap().count = None;
+        // Annulé au dernier moment : rien n'est gardé.
+        if app.guide.lock().unwrap().count.take().is_none() && r.is_ok() {
+            takes::scrap(&app);
+            return;
+        }
         if let Err(e) = r {
             if live {
                 dests::ahead(&app, false);
@@ -324,12 +331,13 @@ pub fn count(app: &Arc<App>, hand: Hand, by: String, live: bool) -> Result<(), S
     Ok(())
 }
 
-/// Le décompte est annulé.
-pub fn uncount(app: &App) {
+/// Le décompte est annulé, même si les fichiers sont déjà ouverts : voir `count`. Faux : il n'y en avait pas.
+pub fn uncount(app: &App) -> bool {
     let c = app.guide.lock().unwrap().count.take();
     if c.is_some_and(|(_, live)| live) {
         dests::ahead(app, false);
     }
+    c.is_some()
 }
 
 /// Le direct finit : l'image d'attente, le temps que les derniers mots arrivent au public.

@@ -239,7 +239,7 @@ async fn run(Room(s): Room, me: User, Json(b): Json<Run>) -> ApiResult<StatusCod
         if !b.force && s.core.busy() {
             return Err("the server is busy".into());
         }
-        takes::start(&s, &hand(&me), &me.display, None)
+        takes::start(&s, &hand(&me), &me.display, None, 0)
     })
     .await?
     .map_err(|e| (StatusCode::CONFLICT, e))?;
@@ -820,10 +820,9 @@ async fn count(Room(s): Room, me: User, Json(b): Json<Go>) -> ApiResult<StatusCo
 
 async fn uncount(Room(s): Room, me: User) -> ApiResult<StatusCode> {
     me.need_air(&s, user::RUN)?;
-    if s.rolling() {
+    if !guide::uncount(&s) && s.rolling() {
         return Err(clash("it is already running".into()));
     }
-    guide::uncount(&s);
     Ok(StatusCode::NO_CONTENT)
 }
 

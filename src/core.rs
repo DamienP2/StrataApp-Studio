@@ -98,6 +98,11 @@ impl Core {
         Ok((l, v["mxl"].as_str().filter(|d| !d.is_empty()).map(str::to_string)))
     }
 
+    pub fn delete(&self, path: &str) -> Result<(), String> {
+        let r = self.agent.delete(format!("{}{path}", self.base)).header(APP_HEADER, app_id()).call();
+        r.map(|_| ()).map_err(|e| e.to_string())
+    }
+
     pub fn post(&self, path: &str, body: &Value) -> Result<Value, String> {
         let mut r = self
             .agent

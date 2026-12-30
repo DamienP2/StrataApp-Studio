@@ -9,7 +9,8 @@ Rust (axum) + React (`web/`, @strata/ui). Textes et commits en français.
 - `src/mix.rs` : le programme (`studio/pgm`, `studio/clean` ; `studio/<id>.pgm` pour les autres studios), en temps réel, 120 ms après les sources. Rien de lent ici.
 - `src/key.rs` : l'incrustation de Graphics (remplissage prémultiplié et transparence, v210).
 - `src/rec.rs` : un ffmpeg par fichier, nourri depuis MXL. Une image manquante est répétée et comptée : la durée est
-  toujours juste. L'encodeur a une seconde de réserve.
+  toujours juste. `src/spool.rs` : ce que l'encodeur n'a pas encore pris attend en mémoire, puis sur le disque s'il suit.
+  `src/gpu.rs` : la carte graphique, demandée au Core ; sans elle, le processeur, d'autant plus vite qu'il y a de fichiers.
 - `src/takes.rs` : lancer, terminer, les fichiers ; `src/dress.rs` : les noms dans Graphics, au nom de qui a lancé.
 - `src/dests.rs` : les sorties données par le Core ; les diffusions ne partent que pendant le tournage.
 - `src/hub.rs` : les studios réglés dans le Core, un moteur (`App`) par studio ; `/s/<studio>/…` dit lequel.

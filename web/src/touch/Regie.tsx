@@ -44,8 +44,8 @@ export function Regie() {
         <section className="lf"><div className="scr"><Img id="pgm" big />{s?.tall && <Band />}<span className="tag">{w.mixer ? `PGM, retour de ${w.mixer.kind === 'atem' ? 'l’ATEM' : 'vMix'}` : 'PGM'}</span></div><Meter id="pgm" n={60} /><Cams /><Ai /></section>
         <section className="rt"><nav>{['Réalisation', 'Émission', 'Équipements', 'Enregistrement'].map((t, i) => <button key={t} type="button" className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>{t}</button>)}</nav>
           <div className="bd">{tab === 2 ? <Gear /> : !s ? <p className="no">Aucune émission ouverte. Elle se crée au contrôle, ou dans Préparer.</p> : tab === 0 ? <Style /> : tab === 1 ? <Doc /> : <Rec />}</div>
-          {s && (w.roll ? <button type="button" className="stop" disabled={!me.airs || !base.can('studio.run')} onClick={() => void ask({ t: 'Terminer l’émission ?', s: 'Les enregistrements et le direct s’arrêtent.', yes: 'Terminer' }).then((ok) => ok && send('POST', '/api/run', { on: false }))}><Square fill="currentColor" />Terminer l’émission</button>
-            : w.guide.count ? <button type="button" className="stop" onClick={() => void send('DELETE', '/api/guide/count')}>Annuler le départ</button>
+          {s && (w.guide.count ? <button type="button" className="stop" onClick={() => void send('DELETE', '/api/guide/count')}>Annuler le départ</button>
+            : w.roll ? <button type="button" className="stop" disabled={!me.airs || !base.can('studio.run')} onClick={() => void ask({ t: 'Terminer l’émission ?', s: 'Les enregistrements et le direct s’arrêtent.', yes: 'Terminer' }).then((ok) => ok && send('POST', '/api/run', { on: false }))}><Square fill="currentColor" />Terminer l’émission</button>
             : <button type="button" className="stop" disabled={!me.airs || !base.can('studio.run') || !w.cams?.length || w.disk.full} onClick={() => void roll(live(w).length > 0)}><i className="rd1" />Enregistrer</button>)}</section>
         {!up && <p className="lost1">Studio ne répond pas</p>}
         <Asking />

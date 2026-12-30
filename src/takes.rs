@@ -13,13 +13,14 @@ use crate::{
     core::{app_id, Hand},
     dests, dress, finish,
     gear::Order,
+    gpu,
     insert::Doc,
     mix,
     model::{self, Show},
     new_id, now_ms, project,
     rec::{self, Job, Pic, Snd},
     rig::Recorder,
-    screen, speech, App,
+    screen, speech, spool, App,
 };
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -121,6 +122,12 @@ impl Takes {
             }
             // Studio s'est arrêté pendant le tournage : ce qui est écrit est gardé.
             if t.end == 0 || t.items.iter().any(|i| i.busy) {
+                // Les images qui attendaient un encodeur.
+                for f in std::fs::read_dir(&p).into_iter().flatten().flatten() {
+                    if f.path().extension().is_some_and(|e| e == "attente") {
+                        let _ = std::fs::remove_file(f.path());
+                    }
+                }
                 for i in t.items.iter_mut().filter(|i| i.busy) {
                     (i.busy, i.error) = (false, STOPPED.into());
                     i.size = p.join(&i.file).metadata().map_or(0, |m| m.len());
@@ -321,22 +328,46 @@ pub fn check(app: &App, live: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Lance le tournage : tous les fichiers partent du même instant. `live` : lancé par le journaliste, en direct ou non.
-pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Result<(), String> {
+/// Le temps d'ouvrir tous les fichiers avant la première image (ms).
+pub const LEAD: i64 = 1200;
+
+/// Lance le tournage : tous les fichiers partent du même instant, `at` (ms) ou dès que possible. `live` : lancé par le
+/// journaliste, en direct ou non.
+pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>, at: i64) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    if app.rolling() || app.starting.swap(true, Ordering::SeqCst) {
+        return Err("it is already running".into());
+    }
+    // Le programme demande sans cesse si l'on tourne : rien n'est retenu pendant que les fichiers s'ouvrent.
+    let r = launch(app, hand, by, live, at);
+    app.starting.store(false, Ordering::SeqCst);
+    r
+}
+
+fn launch(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>, zero: i64) -> Result<(), String> {
     let c = app.config();
     let s = c.current().ok_or("no show is open")?;
     let mxl = app.mxl().ok_or("the server does not answer")?;
     let v = app.out.video.lock().unwrap().ok_or("no camera has a picture")?;
-    let mut roll = app.roll.lock().unwrap();
-    if roll.is_some() {
-        return Err("it is already running".into());
-    }
     let l = wants(app, s, live.is_some());
     if !l.is_empty() && *app.full.lock().unwrap() {
         return Err("the storage is full".into());
     }
+    // Une carte graphique par fichier si le Core en prête une ; ce qui reste au processeur se règle sur leur nombre.
+    let all = app.profiles.read().unwrap().clone();
+    let pics = l.iter().filter(|w| w.pic.is_some()).count().max(1);
+    let cards: Vec<Option<gpu::Lease>> = l
+        .iter()
+        .map(|w| {
+            let p = if w.kind == "vertical" { rec::upright(&all, &c.video) } else { rec::video(&all, &c.video) };
+            w.pic.as_ref().and(p).filter(|p| rec::cardable(p)).and_then(|_| gpu::ask(app, &w.name))
+        })
+        .collect();
+    let left = pics.saturating_sub(cards.iter().flatten().count());
+    let speed = rec::pace(left, std::thread::available_parallelism().map_or(4, |n| n.get()));
+    let most = (spool::memory() / pics / (strata_mxl::v210_stride(v.width) * v.height as usize)).clamp(25, 250);
     let (id, at, ns) = (new_id(), now_ms(), mxl.now_ns());
-    let from = rec::align(ns + 400_000_000, &v);
+    let from = rec::align(ns + (zero - at).max(LEAD - 200) as u64 * 1_000_000, &v);
     let zero = at + (from.saturating_sub(ns) / 1_000_000) as i64;
     let dir = app.takes.folder(&id);
     let day = app.now().strftime("%Y-%m-%d").to_string();
@@ -351,8 +382,7 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Resul
     let mut jobs = vec![];
     if !l.is_empty() {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let all = app.profiles.read().unwrap().clone();
-        for w in l {
+        for (w, card) in l.into_iter().zip(cards) {
             let p = match w.kind {
                 "mics" => rec::audio(&all, &c.audio),
                 "vertical" => rec::upright(&all, &c.video),
@@ -398,11 +428,17 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Resul
                 }
                 None => None,
             };
+            let by = card.as_ref().map_or(rec::By::Cpu(speed), |l| rec::By::Card(l.card));
             let (a, take, k) = (app.clone(), id.clone(), key.clone());
             let file = dir.join(&item.file);
             let path = file.clone();
             let ended = move |j: &Job, e: Option<String>| {
+                drop(card);
                 let size = path.metadata().map_or(0, |m| m.len());
+                let late = j.late.load(std::sync::atomic::Ordering::Relaxed);
+                if late > 0 {
+                    tracing::warn!("WARN {}: {late} pictures the encoder had no room for", path.display());
+                }
                 if let Some(e) = &e {
                     tracing::warn!("WARN {}: {e}", path.display());
                     a.tell(&format!("Un enregistrement s’est arrêté : {e}"));
@@ -412,7 +448,7 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Resul
                     i.error = e.unwrap_or_default();
                 });
             };
-            match rec::start(&mxl, file, pic, w.snd, p, from, ended) {
+            match rec::start(&mxl, file, pic, w.snd, rec::How { profile: p, by, most }, from, ended) {
                 Ok(j) => jobs.push((key, j)),
                 Err(e) => {
                     app.tell(&format!("{} n’est pas enregistré : {e}", w.name));
@@ -449,8 +485,7 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Resul
     tracing::info!("{by} started « {} » ({} files)", s.name, jobs.len());
     let title = clip_name(app, &s.name, at);
     let cuts = vec![(0, app.air.lock().unwrap().cam.clone())];
-    *roll = Some(Roll { id, show: s.id.clone(), at, zero, live, by: by.into(), jobs, cuts });
-    drop(roll);
+    *app.roll.lock().unwrap() = Some(Roll { id, show: s.id.clone(), at, zero, live, by: by.into(), jobs, cuts });
     crate::power::ready(app);
     devices(app, |iso| Order::Record { name: title.clone(), iso });
     app.out.hold(false);
@@ -472,6 +507,19 @@ pub fn start(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>) -> Resul
     });
     app.dests.wake.ring();
     Ok(())
+}
+
+/// Un départ annulé au dernier moment : il s'arrête, et ce qu'il a écrit s'efface.
+pub fn scrap(app: &Arc<App>) {
+    let id = app.roll.lock().unwrap().as_ref().map(|r| r.id.clone());
+    let Some(id) = id.filter(|_| stop(app).is_ok()) else { return };
+    app.dests.ahead.store(false, std::sync::atomic::Ordering::SeqCst);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        while app.takes.remove(&id).is_err_and(|_| app.takes.get(&id).is_some()) && !app.gone() {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    });
 }
 
 /// Termine : tous les fichiers s'arrêtent au même instant ; ils se ferment ensuite tout seuls.
@@ -545,7 +593,8 @@ pub fn view(app: &App) -> Value {
         .map(|i| {
             let job = r.jobs.iter().find(|(k, _)| *k == i.id);
             let lost = job.map_or(0, |(_, j)| j.lost.load(std::sync::atomic::Ordering::Relaxed));
-            json!({ "name": i.name, "kind": i.kind, "ok": i.busy, "error": i.error, "lost": lost })
+            let wait = job.map_or(0, |(_, j)| j.waiting.load(std::sync::atomic::Ordering::Relaxed));
+            json!({ "name": i.name, "kind": i.kind, "ok": i.busy, "error": i.error, "lost": lost, "waiting": wait })
         })
         .collect();
     json!({ "id": r.id, "at": r.at, "zero": r.zero, "live": screen::is_live(app, r.live, app.config().current()), "show": r.show, "by": r.by, "files": files })
@@ -636,10 +685,8 @@ fn after(app: &Arc<App>, id: &str) {
 
 fn gather(app: &Arc<App>, id: &str) {
     let ready = || app.takes.get(id).is_some_and(|t| t.items.iter().all(|i| !i.busy));
-    for _ in 0..600 {
-        if ready() {
-            break;
-        }
+    // Un encodeur en retard finit ce qui l'attend.
+    while !ready() && !app.gone() {
         std::thread::sleep(Duration::from_millis(200));
     }
     let Some(t) = app.takes.get(id) else { return };
