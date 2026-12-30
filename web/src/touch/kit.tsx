@@ -65,8 +65,8 @@ export function Page({ t, s, next = 'Continuer', on, off, c = '', children }: { 
   return <><main className={cx('pg', c)}>{t && <header><h1>{t}</h1>{s && <p>{s}</p>}</header>}{children}</main>
     <footer className="ft">{x.back ? <button type="button" className="rd" aria-label="Retour" onClick={x.back}><ArrowLeft /></button> : <i />}<button type="button" className={cx('go', off && 'off', gone && 'gone')} aria-disabled={!!off} onClick={go}><i className="fl" /><span>{x.f.edit ? 'Valider' : next}</span><em>{x.f.edit ? <Check /> : <ArrowRight />}</em></button></footer></>;
 }
-/** Le F et sa plume, comme en haut du Core. */
-export const Logo = ({ h = 21 }: { h?: number }) => <span className="logo"><FigaroF height={h} /></span>;
+/** Le F et sa plume, comme en haut du Core : le F a la hauteur des capitales du nom, la plume dépasse. */
+export const Logo = () => <span className="logo"><FigaroF height={16} /></span>;
 export const Tile = ({ on, c, s, tap, off, children }: { on?: boolean; c?: string; s?: CSSProperties; tap?: () => void; off?: boolean; children: ReactNode }) => <button type="button" className={cx('tl', on && 'on', c)} aria-pressed={!!on} disabled={off} style={s} onClick={tap}>{children}<span className="ck"><svg viewBox="0 0 16 16"><path d="M3.4 8.4l3 3 6.2-6.6" /></svg></span></button>;
 
 /** Un choix qui part avec « Continuer » : `v`, rien tant qu'on n'a pas touché ; `go`, à étaler sur la page. */
