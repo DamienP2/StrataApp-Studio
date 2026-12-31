@@ -28,7 +28,7 @@ export interface Dress { input: string; on: boolean; names: boolean; item: strin
 /** Un élément de Graphics. */
 export interface Element1 { id: string; name: string; kind: 'name' | 'title' | 'plain' }
 export type Pace = 'calm' | 'normal' | 'fast';
-export interface Show { id: string; name: string; last: number; people: Person[]; free: Place[]; quick: boolean; minutes: number; copy: { server: string; dir: string }; off: string[]; rare: string[]; /** Ses autres sources, et comment elles se montrent. */ sources: Record<string, How>; jingles: Jingle[]; screens: Record<string, string>; lights: string; sound: string; pace: Pace; manual: boolean; record: string[]; noiso: string[]; to: Record<string, string[]>; tall: boolean; levels: Record<string, number>; send: string[]; dress: Dress }
+export interface Show { id: string; name: string; last: number; people: Person[]; free: Place[]; quick: boolean; minutes: number; copy: { server: string; dir: string }; off: string[]; rare: string[]; /** Ses autres sources, et comment elles se montrent. */ sources: Record<string, How>; jingles: Jingle[]; screens: Record<string, string>; lights: string; sound: string; pace: Pace; manual: boolean; record: string[]; noiso: string[]; to: Record<string, string[]>; tall: boolean; levels: Record<string, number>; send: string[]; dress: Dress; /** Préparées par l'IA, à relire. */ questions: string[] }
 export interface Output { id: string; name: string; channel: string; kind: string; cast: boolean; enabled: boolean; on: boolean; status: unknown }
 export interface Choice { id: string; name: string; summary?: string }
 export interface State {
@@ -45,6 +45,8 @@ export interface State {
   guests: { linked: number; list: Guest[] };
   decks: { id: string; name: string; online: boolean; recording: boolean | null; error: string; kind: string; records: string; aux: number; /** Ce qui reste (secondes). */ left: number | null }[];
   players: Choice[];
+  /** Ce que l'IA fait dans ce studio, et où en est ce qu'on lui a demandé. */
+  ai: { direct: boolean; questions: boolean; work: { busy: boolean; error: string } };
   loads: Record<string, string> | null;
   ears: boolean;
   elements: Record<string, string>;

@@ -73,12 +73,24 @@ fn fields(t: &Value) -> Option<(String, Option<String>)> {
 }
 
 /// Les éléments des projets chargés qui peuvent porter un nom.
-pub fn items(core: &Core, hand: &Hand) -> Result<Vec<Item>, No> {
+/// et que le studio peut prendre (Réglages › Strata Studio › Graphics).
+pub fn items(app: &App, hand: &Hand) -> Result<Vec<Item>, No> {
+    let (core, st, conf) = (&app.core, app.studio(), app.config());
+    // Ses canaux, dès qu'il en a de reliés.
+    let own: Vec<String> = st
+        .lines
+        .iter()
+        .flatten()
+        .filter(|l| l.kind == "graphics")
+        .filter_map(|l| {
+            conf.input(&l.id)?.source.strip_prefix("plugin/graphics/")?.split('/').next().map(str::to_string)
+        })
+        .collect();
     let get = |path: &str| core.ask("graphics", "GET", path, None, Some(hand));
     let list = get("/api/channels")?;
     let mut out = vec![];
     for c in list.as_array().into_iter().flatten() {
-        let Some(id) = c["id"].as_str() else { continue };
+        let Some(id) = c["id"].as_str().filter(|id| own.is_empty() || own.iter().any(|o| o == id)) else { continue };
         let Some(p) = c["projectId"].as_str().or(c["project"].as_str()).or(c["project"]["id"].as_str()) else {
             continue;
         };
@@ -97,6 +109,10 @@ pub fn items(core: &Core, hand: &Hand) -> Result<Vec<Item>, No> {
             let f = f.unwrap_or_default();
             if let (Some(k), Some(n)) = (i["id"].as_str(), i["name"].as_str()) {
                 let Some(zone) = zone(k) else { continue };
+                let template = i["templateId"].as_str().or(i["template_id"].as_str()).unwrap_or_default();
+                if !st.dress.allows(template, &zone) {
+                    continue;
+                }
                 out.push(Item { id: format!("{id}/{k}"), name: n.into(), kind, zone, fields: f });
             }
         }
@@ -185,7 +201,7 @@ pub fn shown(app: &Arc<App>, person: &str) {
 }
 
 fn find(app: &App, hand: &Hand, id: &str) -> Result<Item, String> {
-    let l = items(&app.core, hand).map_err(|e| format!("Graphics : {}", e.1))?;
+    let l = items(app, hand).map_err(|e| format!("Graphics : {}", e.1))?;
     l.into_iter().find(|i| i.id == id).ok_or_else(|| "this is no longer in Graphics".into())
 }
 
@@ -215,7 +231,7 @@ pub fn remove(app: &App, hand: &Hand, id: &str) -> Result<(), String> {
 pub fn opening(app: &App) {
     let (c, hand) = (app.config(), app.hand.lock().unwrap().clone());
     let Some(s) = c.current() else { return };
-    let Ok(l) = items(&app.core, &hand) else { return };
+    let Ok(l) = items(app, &hand) else { return };
     for i in l.iter().filter(|i| i.kind == "plain" && s.dress.items.contains(&i.id)) {
         if let Err(e) = take(app, &hand, &i.id, "", None) {
             app.tell(&format!("{} : {e}", i.name));

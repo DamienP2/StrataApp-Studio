@@ -243,7 +243,7 @@ pub fn run(app: &Arc<App>) {
                 mics.iter().map(|m| mono(heard.get(m.input.as_str())?, m.channel)).collect();
             let l: Vec<Option<f32>> = pcm.iter().map(|b| b.as_deref().map(rms)).collect();
             // De quoi écrire la question à reprendre.
-            if app.speech.ready() && app.rolling() {
+            if app.hears() && app.rolling() {
                 let end = now_ms() - (tick - t) as i64 * 20 - LATE_NS as i64 / 1_000_000;
                 let mut tapes = app.ears.lock().unwrap();
                 for (m, b) in mics.iter().zip(&pcm) {
@@ -308,7 +308,7 @@ fn step(
     }
     // À la main, la réalisation ne reprend la main que si l'image disparaît.
     let lost = d.on.as_ref().is_none_or(|on| !set.shots.iter().any(|x| x.cam == *on && x.ok));
-    if cut.is_none() && lead.is_none() && (!s.manual || lost) {
+    if cut.is_none() && lead.is_none() && ((!s.manual && app.studio().may(|a| a.direct)) || lost) {
         cut = d.step(now, set, speaking, pace).map(|c| (c.cam, c.why, false));
     } else {
         d.watch(now, speaking, pace);

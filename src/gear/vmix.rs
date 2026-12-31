@@ -41,7 +41,8 @@ fn read(x: &str, desk: &Desk) -> Option<u32> {
         let tag = format!(" {}", &t[..t.find('>').unwrap_or(t.len())]);
         let Ok(n) = attr(&tag, "number").parse() else { continue };
         let sound = attr(&tag, "type").starts_with("Audio");
-        l.push(Slot { n, key: attr(&tag, "key"), name: attr(&tag, "title"), sound });
+        let video = attr(&tag, "type").starts_with("Video").then(|| attr(&tag, "duration").parse().unwrap_or(0));
+        l.push(Slot { n, key: attr(&tag, "key"), name: attr(&tag, "title"), sound, video });
     }
     let version = inside(x, "version").and_then(|v| v.split('.').next()).unwrap_or("").to_string();
     let edition = inside(x, "edition").unwrap_or("");
@@ -66,6 +67,14 @@ fn quote(s: &str) -> String {
     o
 }
 
+fn id_of(s: &Slot) -> String {
+    if s.key.is_empty() {
+        s.n.to_string()
+    } else {
+        s.key.clone()
+    }
+}
+
 fn say(o: &Order, l: &[Slot]) -> Vec<String> {
     let id = |n: &u32| l.iter().find(|s| s.n == *n && !s.key.is_empty()).map_or(n.to_string(), |s| s.key.clone());
     match o {
@@ -74,7 +83,21 @@ fn say(o: &Order, l: &[Slot]) -> Vec<String> {
         Order::Record { iso: true, .. } => vec!["FUNCTION StartRecording".into(), "FUNCTION StartMultiCorder".into()],
         Order::Record { .. } => vec!["FUNCTION StartRecording".into()],
         Order::Stop => vec!["FUNCTION StopRecording".into(), "FUNCTION StopMultiCorder".into()],
-        Order::Aux(..) | Order::Play { .. } => vec![],
+        // Une de ses vidéos, par son identifiant.
+        Order::Play { name, repeat } => {
+            let own = quote(name);
+            let again = if *repeat { "LoopOn" } else { "LoopOff" };
+            vec![
+                format!("FUNCTION {again} Input={own}"),
+                format!("FUNCTION Restart Input={own}"),
+                format!("FUNCTION Play Input={own}"),
+            ]
+        }
+        Order::Halt => {
+            let l = l.iter().filter(|s| s.video.is_some()).map(id_of);
+            l.map(|id| format!("FUNCTION Pause Input={id}")).collect()
+        }
+        Order::Aux(..) | Order::Cue => vec![],
         Order::Setup(f) if f.is_empty() => vec![],
         Order::Setup(f) => vec![format!("FUNCTION OpenPreset Value={}", quote(f))],
     }
@@ -166,6 +189,9 @@ mod tests {
         assert_eq!((s.detail.as_str(), s.recording, s.inputs.len()), ("vMix 28 4K", Some(true), 3));
         assert_eq!((s.inputs[0].name.as_str(), s.inputs[2].sound), ("Cam & 1", true));
         assert_eq!(say(&Order::Cut(2), &s.inputs), ["FUNCTION CutDirect Input=aa-2"]);
+        let film = Slot { n: 4, key: "aa-4".into(), video: Some(9000), ..Slot::default() };
+        assert_eq!(say(&Order::Halt, &[film]), ["FUNCTION Pause Input=aa-4"]);
+        assert_eq!(say(&Order::Play { name: "aa-4".into(), repeat: false }, &[])[2], "FUNCTION Play Input=aa-4");
         assert_eq!(
             say(&Order::Setup("C:\\Mes presets\\a&b.vmix".into()), &[]),
             ["FUNCTION OpenPreset Value=C:\\Mes%20presets\\a%26b.vmix"]

@@ -6,7 +6,14 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::{gear::Order, insert, model::Show, now_ms, rig::Camera, sony, takes, App};
+use crate::{
+    gear::{panel, Order},
+    insert,
+    model::Show,
+    now_ms,
+    rig::Camera,
+    sony, takes, App,
+};
 
 /// Le temps laissé à un appareil avant de le signaler ; une caméra en veille est plus longue.
 const WAIT: i64 = 10_000;
@@ -48,7 +55,7 @@ pub struct Power(Mutex<State>);
 type Said = Result<String, String>;
 
 /// 3 h 12, 48 min.
-fn long(s: i64) -> String {
+pub fn long(s: i64) -> String {
     if s >= 3600 {
         format!("{} h {:02}", s / 3600, s / 60 % 60)
     } else {
@@ -129,6 +136,17 @@ fn space(app: &App, s: Option<&Show>) -> Said {
     Ok(format!("{} h de place", left / 3600))
 }
 
+/// Un écran commandé par le réseau qui ne s'est pas allumé.
+fn panel_fault(app: &App, which: impl Fn(&str) -> bool) -> Option<String> {
+    let l = panel::list(app);
+    let said = app.panels.lock().unwrap();
+    l.iter().filter(|x| which(&x.0)).find_map(|(id, name, _)| match said.get(id)? {
+        Err(e) => Some(format!("{name} : {e}")),
+        Ok(s) if s.on == Some(false) => Some(format!("{name} s’allume")),
+        _ => None,
+    })
+}
+
 /// Où en est cet appareil à l'allumage ; None : il n'y est pas.
 fn check(app: &App, id: &str) -> Option<Said> {
     let (st, c) = (app.studio(), app.config());
@@ -161,6 +179,11 @@ fn check(app: &App, id: &str) -> Option<Said> {
         "walls" => {
             let l = &st.set.screens;
             (!l.is_empty()).then_some(())?;
+            if !on.walls.is_empty() {
+                if let Some(e) = panel_fault(app, |id| id != "back") {
+                    return Some(Err(e));
+                }
+            }
             match l.iter().find(|s| !app.walls.writes(&s.id)) {
                 Some(s) => Err(format!("{} attend une image", s.name)),
                 None => Ok(l.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")),
@@ -169,6 +192,11 @@ fn check(app: &App, id: &str) -> Option<Said> {
         "store" => space(app, show),
         "screen" => {
             let web = now_ms() - app.watched.load(Ordering::Relaxed) < 5000;
+            if !on.screen.is_empty() {
+                if let Some(e) = panel_fault(app, |id| id == "back") {
+                    return Some(Err(e));
+                }
+            }
             let ever = st.screen == "output" || app.watched.load(Ordering::Relaxed) > 0;
             (!on.screen.is_empty() && ever).then_some(())?;
             if web || st.screen == "output" {
@@ -178,8 +206,18 @@ fn check(app: &App, id: &str) -> Option<Said> {
             }
         }
         r => {
-            let r = st.recorders.iter().find(|x| x.id == r && x.kind == "hyperdeck" && !on.recorders.is_empty())?;
+            let records = st.recorders.iter().any(|x| x.id == r);
+            let wanted = if records { &on.recorders } else { &on.players };
+            let decks = st.decks();
+            let r = decks.iter().find(|x| x.id == r && !wanted.is_empty())?;
             let s = app.recorders.lock().unwrap().get(&r.id).map(|d| d.seen()).unwrap_or_default();
+            if r.kind != "hyperdeck" || !records {
+                return Some(match (s.online, s.error.is_empty()) {
+                    (true, true) => Ok(s.detail),
+                    (_, true) => Err("Ne répond pas".into()),
+                    _ => Err(s.error),
+                });
+            }
             match (s.online, s.left) {
                 (true, Some(l)) if l > 60 => Ok(format!("{} de place", long(l))),
                 (true, Some(_)) => Err("Plus de place".into()),
@@ -206,6 +244,7 @@ fn list(app: &App) -> Vec<(String, String)> {
     .map(|(a, b): (&str, &str)| (a.into(), b.into()))
     .to_vec();
     l.extend(st.recorders.iter().map(|r| (r.id.clone(), r.name.clone())));
+    l.extend(st.players.iter().map(|p| (p.id.clone(), p.name.clone())));
     l.push(("screen".into(), "Écran de contrôle".into()));
     l
 }
@@ -235,7 +274,7 @@ pub fn ambiance(app: &App, how: &str) {
 }
 
 /// Ce qu'il fait à l'allumage.
-fn start(app: &App, id: &str) {
+fn start(app: &Arc<App>, id: &str) {
     let st = app.studio();
     let on = &st.power.on;
     match id {
@@ -245,12 +284,19 @@ fn start(app: &App, id: &str) {
         }
         "mixer" if !on.mixer.is_empty() => app.desk.order(Order::Setup(on.mixer.clone())),
         "mics" if on.mics == "open" => insert::sound(app, true),
+        "walls" if on.walls == "on" => panel::power(app, true, |id| id != "back"),
+        "screen" if on.screen == "on" => panel::power(app, true, |id| id == "back"),
+        id if on.players == "cue" && st.players.iter().any(|p| p.id == id) => {
+            if let Some(d) = app.recorders.lock().unwrap().get(id) {
+                d.order(Order::Cue);
+            }
+        }
         _ => {}
     }
 }
 
 /// Allume le studio.
-pub fn on(app: &App) -> Result<(), String> {
+pub fn on(app: &Arc<App>) -> Result<(), String> {
     let mut s = app.power.0.lock().unwrap();
     if app.lit() || s.mode == Mode::Starting {
         return Ok(());
@@ -265,7 +311,7 @@ pub fn on(app: &App) -> Result<(), String> {
 }
 
 /// Réessaie ce qui n'a pas marché.
-pub fn again(app: &App) {
+pub fn again(app: &Arc<App>) {
     let l: Vec<String> = {
         let mut s = app.power.0.lock().unwrap();
         s.at = now_ms();
@@ -285,7 +331,7 @@ pub fn ready(app: &App) {
 }
 
 /// Éteint le studio : tout revient à son état de base.
-pub fn off(app: &App) -> Result<(), String> {
+pub fn off(app: &Arc<App>) -> Result<(), String> {
     if app.rolling() || app.guide.lock().unwrap().count.is_some() {
         return Err("not while it is running".into());
     }
@@ -320,7 +366,20 @@ pub fn off(app: &App) -> Result<(), String> {
         row("mixer", "Mélangeur", "Configuration de base");
     }
     if off.recorders == "stop" || off.recorders == "copy" {
-        app.recorders.lock().unwrap().values().for_each(|d| d.order(Order::Stop));
+        let l = app.recorders.lock().unwrap();
+        st.recorders.iter().filter_map(|r| l.get(&r.id)).for_each(|d| d.order(Order::Stop));
+    }
+    if off.players == "stop" && !st.players.is_empty() {
+        let l = app.recorders.lock().unwrap();
+        st.players.iter().filter_map(|p| l.get(&p.id)).for_each(|d| d.order(Order::Halt));
+        row("players", "Players", "Arrêtés");
+    }
+    if off.walls == "off" && panel::list(app).iter().any(|x| x.0 != "back") {
+        panel::power(app, false, |id| id != "back");
+        row("walls", "Écrans du plateau", "Éteints");
+    }
+    if off.screen == "off" {
+        panel::power(app, false, |id| id == "back");
     }
     if !st.lights.kind.is_empty() && !off.lights.is_empty() {
         ambiance(app, &off.lights);
@@ -336,7 +395,7 @@ pub fn off(app: &App) -> Result<(), String> {
 }
 
 /// Un geste d'une page ou d'un Stream Deck.
-pub fn act(app: &App, what: &str) -> Result<(), String> {
+pub fn act(app: &Arc<App>, what: &str) -> Result<(), String> {
     app.touch();
     match what {
         "on" => on(app)?,
@@ -419,6 +478,18 @@ pub fn watch(app: &Arc<App>) {
             _ => {}
         }
     }
+}
+
+/// Où en est chacun de ses appareils, maintenant.
+pub fn devices(app: &App) -> Vec<Row> {
+    let one = |(id, name): (String, String)| {
+        let (state, text) = match check(app, &id)? {
+            Ok(t) => ("ok", t),
+            Err(t) => ("warn", t),
+        };
+        Some(Row { id, name, state, text })
+    };
+    list(app).into_iter().filter_map(one).collect()
 }
 
 pub fn view(app: &App) -> Value {

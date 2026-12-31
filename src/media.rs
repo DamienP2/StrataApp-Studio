@@ -246,8 +246,18 @@ async fn poster(Room(s): Room, me: User, Path(id): Path<String>) -> ApiResult<Re
 async fn servers(Room(s): Room, me: User) -> ApiResult<Json<Value>> {
     me.need(user::JINGLES)?;
     let l = s.reads.read().unwrap();
-    let l: Vec<_> = l.iter().map(|x| json!({ "id": x["id"], "name": x["name"] })).collect();
+    let st = s.studio();
+    let l: Vec<_> = l
+        .iter()
+        .filter(|x| reads(&st.store, x["id"].as_str().unwrap_or_default()))
+        .map(|x| json!({ "id": x["id"], "name": x["name"] }))
+        .collect();
     Ok(Json(json!({ "servers": l })))
+}
+
+/// Le studio prend-il des médias sur ce serveur ? Oui, sauf si ses réglages disent non.
+fn reads(s: &crate::rig::Store, id: &str) -> bool {
+    s.servers.iter().find(|d| d.server == id).is_none_or(|d| d.read)
 }
 
 #[derive(Deserialize)]
@@ -258,6 +268,9 @@ struct Dir {
 
 async fn entries(Room(s): Room, me: User, Path(id): Path<String>, Query(q): Query<Dir>) -> ApiResult<Json<Value>> {
     me.need(user::JINGLES)?;
+    if !reads(&s.studio().store, &id) {
+        return Err(gone());
+    }
     let dir = takes::clean_dir(&q.dir).map_err(|e| bad(&e))?;
     let path = format!("/api/apps/{}/reads/{}?dir={}", app_id(), enc(&id), enc(&dir));
     let mut v = blocking(move || s.core.slow(&path)).await?.map_err(clash)?;

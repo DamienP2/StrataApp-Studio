@@ -15,10 +15,13 @@ Rust (axum) + React (`web/`, @strata/ui). Textes et commits en français.
 - `src/dests.rs` : les sorties données par le Core ; les diffusions ne partent que pendant le tournage.
 - `src/hub.rs` : les studios réglés dans le Core, un moteur (`App`) par studio ; `/s/<studio>/…` dit lequel.
 - `src/power.rs` : allumer, éteindre, l'extinction seule. Au repos, rien n'est commandé.
-- `src/gear/` : vMix, ATEM, HyperDeck (et son FTP), les lumières (grandMA3 et CueCore dans `lights.rs`, un node DMX piloté en direct dans `dmx.rs`) ; `src/lead.rs` : qui réalise, l'automatique ou
+- `src/gear/` : vMix, ATEM, HyperDeck (et son FTP), les voies de Strata Air (`air.rs`), les écrans sur le réseau (`panel.rs`), les lumières (grandMA3 et CueCore dans `lights.rs`, un node DMX piloté en direct dans `dmx.rs`) ; `src/lead.rs` : qui réalise, l'automatique ou
   quelqu'un sur le mélangeur ; `src/rig.rs` : le studio tel que le Core le règle.
 - `src/insert.rs` : les autres sources et les médias à l'antenne (ouverts d'avance, pour partir aussitôt) ; `src/walls.rs` : ceux des
   écrans du plateau ; `src/media.rs`, `src/mam.rs` : d'où ils viennent (page, serveurs, MOS du Core) ; `src/calls.rs` : les invités de Call.
+- `src/player.rs` : les players du studio ; `src/trial.rs` : les boutons « Tester » de sa page dans le Core.
+- `src/brain.rs` : le modèle de langage du Core et les connecteurs MCP (questions, chapitres) ; `src/mcp.rs` : le studio lu par un
+  assistant (`/<studio>/mcp`, lecture seule).
 - `src/finish.rs`, `src/project.rs` : le MP3, le projet de montage ; `takes::depot` : où tout part.
 - Verrous : ne jamais appeler `power::view`, `calls::view`… en tenant `guide`, `air` ou `power` : ils les prennent aussi.
 - `src/ptz.rs`, `src/sony.rs` : les caméras Sony (VISCA over IP, et leur page) ; `src/deck.rs` : les Stream Deck réseau (port 5343).

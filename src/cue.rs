@@ -87,7 +87,7 @@ pub fn run(app: &Arc<App>) {
             .iter()
             .filter(|t| s.dress.on && !s.dress.hand && !s.dress.title.is_empty() && !done.contains(*t))
             .collect();
-        if !ours || b - a < PHRASE || (clips.is_empty() && titles.is_empty()) || !app.speech.ready() {
+        if !ours || b - a < PHRASE || (clips.is_empty() && titles.is_empty()) || !app.hears() {
             continue;
         }
         let pcm = app

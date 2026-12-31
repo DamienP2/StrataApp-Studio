@@ -130,7 +130,7 @@ pub fn run(hub: &std::sync::Arc<Hub>) {
                     }
                 }
             }
-        } else if seen.is_some_and(|t| t.elapsed() > KEEP) {
+        } else if app.speech.model.lock().unwrap().is_some() && seen.get_or_insert_with(Instant::now).elapsed() > KEEP {
             seen = None;
             if app.speech.model.lock().unwrap().take().is_some() {
                 let _ = app.core.post("/api/ai/loaded", &json!({ "need": NEED, "model": null }));

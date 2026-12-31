@@ -3,11 +3,13 @@
 //!
 //! Studio commande le mélangeur : la réalisation automatique y fait ses coupes. Une coupe faite dessus par quelqu'un
 //! d'autre se voit ([`Desk::foreign`]) : il a pris la main.
+pub mod air;
 pub mod atem;
 pub mod dmx;
 pub mod ftp;
 pub mod hyperdeck;
 pub mod lights;
+pub mod panel;
 pub mod vmix;
 
 use std::{
@@ -29,6 +31,8 @@ pub struct Slot {
     pub name: String,
     /// Elle n'a que du son.
     pub sound: bool,
+    /// C'est une vidéo que le mélangeur lit lui-même (sa durée, ms).
+    pub video: Option<i64>,
 }
 
 /// Ce qu'on sait d'un appareil.
@@ -70,6 +74,10 @@ pub enum Order {
         name: String,
         repeat: bool,
     },
+    /// Arrête la lecture.
+    Halt,
+    /// Prépare le premier clip.
+    Cue,
     /// Une macro (ATEM, son numéro) ou un preset (vMix, son fichier).
     Setup(String),
 }

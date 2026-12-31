@@ -90,9 +90,12 @@ doc! {
     }
     Recorder {
         id: String,
-        /// `hyperdeck`, ou `mixer` : l'enregistrement du mélangeur.
+        /// `hyperdeck`, `air` (une voie de Strata Air), ou `mixer` : l'enregistrement du mélangeur.
         kind: String,
         name: String,
+        /// La voie d'Air, et le profil qu'elle enregistre (vide : le sien).
+        channel: String,
+        profile: String,
         address: String,
         user: String,
         password: String,
@@ -101,10 +104,45 @@ doc! {
         /// La sortie AUX de l'ATEM qui l'alimente (0 : son câble ne change pas).
         aux: u8,
     }
+    /// Un player : une voie d'Air, un HyperDeck, un vMix. Son image arrive par l'entrée qui porte son identifiant.
+    Player {
+        id: String,
+        /// `air`, `hyperdeck` ou `vmix`.
+        kind: String,
+        name: String,
+        channel: String,
+        address: String,
+        user: String,
+        password: String,
+    }
+    /// Un écran commandé par le réseau ([`crate::gear::panel`]).
+    Net {
+        on: bool,
+        /// `samsung`, `lg`, `sony`, `pjlink`.
+        brand: String,
+        address: String,
+        key: String,
+        /// L'entrée où est branché le studio (vide : ne pas y toucher).
+        input: String,
+    }
+    /// Un serveur de fichiers : on y prend des médias, on y copie les tournages.
+    Depot {
+        server: String,
+        read: bool,
+        write: bool,
+        dir: String,
+    }
     Store {
+        /// Le premier de `servers` où l'on copie.
         server: String,
         dir: String,
         records: Vec<String>,
+        servers: Vec<Depot>,
+        /// La taille de chaque copie est relue.
+        verify: bool,
+        /// Ce qui est gardé ici, en jours (0 : toujours) : les rushes, le reste.
+        rushes: u32,
+        films: u32,
     }
     /// Un projecteur du plan d'adressage : ce que commande chacun de ses canaux, dans l'ordre.
     Fixture {
@@ -155,6 +193,7 @@ doc! {
         stand: bool,
         /// Au repos : le fond de l'émission (vide), ou `black`.
         back: String,
+        net: Net,
     }
     /// Le plateau, à l'échelle : les pages en font le modèle en trois dimensions.
     Set {
@@ -200,7 +239,10 @@ doc! {
         mixer: String,
         mics: String,
         recorders: String,
+        players: String,
         screen: String,
+        /// Les écrans du plateau commandés par le réseau.
+        walls: String,
     }
     Power {
         on: Moment,
@@ -225,9 +267,87 @@ doc! {
         mixer: Mixer,
         store: Store,
         recorders: Vec<Recorder>,
+        players: Vec<Player>,
+        /// La commande de l'écran de contrôle.
+        back: Net,
+        dress: Dress,
+        ai: Ai,
         lights: Lights,
         power: Power,
         set: Set,
+    }
+}
+
+/// Les habillages de Graphics que le studio peut prendre : tous, ou ces modèles, posés dans ces zones.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Dress {
+    pub all: bool,
+    pub templates: Vec<String>,
+    pub every: bool,
+    pub layers: Vec<String>,
+}
+
+impl Default for Dress {
+    fn default() -> Dress {
+        Dress { all: true, templates: vec![], every: true, layers: vec![] }
+    }
+}
+
+impl Dress {
+    pub fn allows(&self, template: &str, zone: &str) -> bool {
+        (self.all || self.templates.iter().any(|t| t == template))
+            && (self.every || self.layers.iter().any(|z| z == zone))
+    }
+}
+
+/// L'IA du studio ([`crate::brain`]).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Ai {
+    pub on: bool,
+    pub direct: bool,
+    pub speech: bool,
+    pub chapters: bool,
+    pub questions: bool,
+    pub provider: String,
+    pub model: String,
+    pub mcp: Vec<String>,
+    /// Un assistant de l'extérieur lit le studio, avec cette clé ([`crate::mcp`]).
+    pub open: bool,
+    pub key: String,
+}
+
+impl Default for Ai {
+    fn default() -> Ai {
+        Ai {
+            on: true,
+            direct: true,
+            speech: true,
+            chapters: false,
+            questions: false,
+            provider: String::new(),
+            model: String::new(),
+            mcp: vec![],
+            open: false,
+            key: String::new(),
+        }
+    }
+}
+
+impl Player {
+    /// L'appareil qui le joue, comme un enregistreur : la même liaison, les mêmes fichiers.
+    pub fn deck(&self) -> Recorder {
+        Recorder {
+            id: self.id.clone(),
+            kind: self.kind.clone(),
+            name: self.name.clone(),
+            channel: self.channel.clone(),
+            address: self.address.clone(),
+            user: self.user.clone(),
+            password: self.password.clone(),
+            ..Recorder::default()
+        }
     }
 }
 
@@ -284,6 +404,17 @@ impl Studio {
         }
     }
 
+    /// Tous ses appareils qui lisent ou enregistrent, sauf l'enregistrement du mélangeur.
+    pub fn decks(&self) -> Vec<Recorder> {
+        let own = self.recorders.iter().filter(|r| r.kind != "mixer").cloned();
+        own.chain(self.players.iter().map(Player::deck)).collect()
+    }
+
+    /// L'IA peut faire ceci.
+    pub fn may(&self, f: impl Fn(&Ai) -> bool) -> bool {
+        self.ai.on && f(&self.ai)
+    }
+
     /// Les places à table.
     pub fn seats(&self) -> usize {
         self.set.table.places.len().clamp(1, 16)
@@ -312,6 +443,14 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_studio_from_an_older_core() {
+        let s: Studio = serde_json::from_str(r#"{ "id": "a", "store": { "server": "nas" } }"#).unwrap();
+        assert!(s.may(|a| a.direct && a.speech) && !s.may(|a| a.chapters) && s.dress.allows("t", "z"));
+        let d = Dress { all: false, templates: vec!["t".into()], every: false, layers: vec!["bas".into()] };
+        assert!(d.allows("t", "bas") && !d.allows("t", "haut") && !d.allows("u", "bas"));
+    }
 
     #[test]
     fn what_comes_with_a_studio() {

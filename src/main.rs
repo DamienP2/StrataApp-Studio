@@ -2,6 +2,7 @@
 //! écoute sur `STRATA_APP_BIND`, le Core le relaie et dit qui est connecté. Il lit les caméras et les micros reliés dans
 //! le Routage, choisit le plan d'après qui parle, écrit le programme dans MXL, et enregistre.
 mod api;
+mod brain;
 mod calls;
 mod core;
 mod cue;
@@ -23,6 +24,7 @@ mod lead;
 mod live;
 mod load;
 mod mam;
+mod mcp;
 mod media;
 mod mix;
 mod model;
@@ -41,6 +43,7 @@ mod speech;
 mod spool;
 mod strata;
 mod takes;
+mod trial;
 mod user;
 mod voice;
 mod walls;
@@ -142,6 +145,13 @@ pub struct App {
     /// Son mélangeur, ses enregistreurs.
     pub desk: gear::Desk,
     pub recorders: Mutex<HashMap<String, Arc<gear::Desk>>>,
+    /// Ses écrans commandés par le réseau : ce que chacun a répondu.
+    pub panels: Mutex<BTreeMap<String, Result<gear::panel::State, String>>>,
+    /// Ce que le mélangeur montrait avant qu'on y cherche une entrée.
+    pub tried: Mutex<Option<u32>>,
+    pub brain: brain::Brain,
+    /// Un essai de l'oreillette : quand il part (ms).
+    pub beep: AtomicI64,
     /// Une autre source, un média : ce qui remplace le plateau un moment.
     pub insert: insert::Insert,
     /// Ses écrans de plateau.
@@ -201,6 +211,10 @@ impl App {
             decks: Default::default(),
             desk: Default::default(),
             recorders: Default::default(),
+            panels: Default::default(),
+            beep: Default::default(),
+            tried: Default::default(),
+            brain: Default::default(),
             insert: Default::default(),
             walls: Default::default(),
             lead: Default::default(),
@@ -241,6 +255,8 @@ impl App {
         thread("std-retour", retour::run);
         thread("std-melangeur", gear::mixer);
         thread("std-enregistreurs", gear::hyperdeck::follow);
+        thread("std-menage", takes::tidy);
+        thread("std-panneaux", gear::panel::watch);
         thread("std-lumieres", gear::dmx::run);
         thread("std-node", gear::lights::watch);
         thread("std-allumage", power::watch);
@@ -248,6 +264,11 @@ impl App {
         thread("std-lecteurs", player::follow);
         thread("std-ecoute", cue::run);
         thread("std-ecrans", walls::run);
+    }
+
+    /// Il peut écrire ce qui se dit : un modèle est là, et le studio s'en sert.
+    pub fn hears(&self) -> bool {
+        self.speech.ready() && self.studio().may(|a| a.speech)
     }
 
     /// Un tournage est en cours.
@@ -375,7 +396,7 @@ fn takes_dir(core: &core::Core, data: &Path) -> PathBuf {
 }
 
 pub fn router(hub: Arc<hub::Hub>) -> Router {
-    let all = Router::new().merge(strata::routes()).merge(api::routes()).merge(screen::routes());
+    let all = Router::new().merge(strata::routes()).merge(api::routes()).merge(screen::routes()).merge(mcp::routes());
     // Avant de choisir la route : le studio sort de l'adresse.
     let all = tower::util::MapRequestLayer::new(hub::pick).layer(all.fallback(web).with_state(hub));
     Router::new().fallback_service(all)

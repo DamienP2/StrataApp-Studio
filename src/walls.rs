@@ -17,7 +17,9 @@ use crate::{
     insert::{self, How, Play, Voice},
     mix,
     model::{Jingle, Show},
-    now_ms, App,
+    now_ms,
+    paint::{rgb, Align, Cache, Canvas, Face, WHITE},
+    App,
 };
 
 /// Le canal d'un écran.
@@ -39,6 +41,8 @@ pub struct Walls {
     /// Ceux qui s'écrivent, et ce qu'ils montrent.
     shown: Mutex<BTreeMap<String, Value>>,
     voices: Mutex<BTreeMap<String, Voice>>,
+    /// Jusqu'à quand chacun dit son nom (ms).
+    named: std::sync::atomic::AtomicI64,
 }
 
 impl Walls {
@@ -54,6 +58,15 @@ impl Walls {
     /// Ce qu'on entend d'eux, ajouté au programme.
     pub fn sound(&self, out: &mut [f32]) {
         self.voices.lock().unwrap().values_mut().for_each(|v| v.add(out));
+    }
+
+    /// Chacun dit son nom un moment, pour savoir lequel est lequel.
+    pub fn name(&self) {
+        self.named.store(now_ms() + 8000, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn named(&self) -> bool {
+        now_ms() < self.named.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Tous reviennent à leur fond.
@@ -158,6 +171,24 @@ fn wall(app: &Arc<App>, id: &str) {
     app.walls.asked.lock().unwrap().1.remove(id);
 }
 
+/// Son numéro et son nom, en grand.
+fn card(v: &Video, n: usize, name: &str) -> Vec<u8> {
+    let (w, h, pitch) = (v.width as usize, v.height as usize, strata_mxl::v210_stride(v.width));
+    let mut u = vec![0u8; w * h * 2];
+    let mut k = Cache::default();
+    let mut c = Canvas::new(&mut u, w, 0..h);
+    c.fill(0, 0, w as i32, h as i32, rgb(0x10131f));
+    let (mid, z) = (w as f32 / 2.0, h as f32 / 1080.0);
+    c.text(&mut k, Face::Semi, 420.0 * z, 0.0, mid, 440.0 * z, Align::Center, WHITE, &n.to_string());
+    let name = k.clip(Face::Semi, 110.0 * z, 0.0, name, w as f32 * 0.8);
+    c.text(&mut k, Face::Semi, 110.0 * z, 0.0, mid, 780.0 * z, Align::Center, rgb(0xaeb8ff), &name);
+    let mut out = vec![0u8; mix::frame(v)];
+    for (r, l) in u.chunks(w * 2).zip(out.chunks_mut(pitch)) {
+        strata_mxl::uyvy_to_v210(r, l, w);
+    }
+    out
+}
+
 type Coming = (Want, Video, Receiver<Result<Play, String>>);
 
 fn write(app: &Arc<App>, id: &str) {
@@ -166,6 +197,7 @@ fn write(app: &Arc<App>, id: &str) {
     let mut coming: Option<Coming> = None;
     let mut bad: Vec<String> = vec![];
     let mut out: Vec<u8> = vec![];
+    let mut face: Option<Vec<u8>> = None;
     while !app.gone() {
         let st = app.studio();
         let Some(screen) = st.set.screens.iter().find(|s| s.id == id) else { return };
@@ -242,6 +274,12 @@ fn write(app: &Arc<App>, id: &str) {
                 }
             }
             None => out.clone_from(black),
+        }
+        if app.walls.named() {
+            let n = st.set.screens.iter().position(|s| s.id == id).map_or(1, |i| i + 1);
+            out.clone_from(face.get_or_insert_with(|| card(&v, n, &screen.name)));
+        } else {
+            face = None;
         }
         if out.len() != mix::frame(&v) {
             out.clone_from(black);

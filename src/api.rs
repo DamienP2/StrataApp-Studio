@@ -41,6 +41,7 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/shows/{id}", patch(edit).delete(drop_show))
         .route("/api/shows/{id}/open", post(open))
         .route("/api/shows/{id}/keep", post(keep))
+        .route("/api/shows/{id}/questions", post(questions))
         .route("/api/setup", patch(setup))
         .route("/api/dress", get(items).post(element))
         .route("/api/air", get(air))
@@ -158,8 +159,9 @@ fn view(app: &App) -> Value {
         "insert": app.insert.view(),
         "elements": *app.elements.lock().unwrap(),
         "loads": show.map(|s| s.jingles.iter().filter_map(|j| Some((j.id.clone(), json!(app.loads.of(j)?)))).collect::<Map<_, _>>()),
-        "ears": app.speech.ready(),
-        "players": st.recorders.iter().filter(|r| st.mixer.plug(&format!("deck:{}", r.id)).is_some()).map(|r| json!({ "id": r.id, "name": r.name })).collect::<Vec<_>>(),
+        "ears": app.hears(),
+        "players": player::decks(&st, &c),
+        "ai": { "direct": st.may(|a| a.direct), "questions": st.may(|a| a.questions), "work": app.brain.view() },
         "walls": walls::view(app),
         "set": screen::set(app),
         "looks": st.lights.scenes.iter().map(|s| (s.id.clone(), json!(s.looks))).collect::<Map<_, _>>(),
@@ -320,7 +322,7 @@ async fn drop_show(Room(s): Room, me: User, Path(id): Path<String>) -> ApiResult
 /// Le droit de chaque réglage d'une émission.
 fn right(k: &str) -> Option<&'static str> {
     Some(match k {
-        "name" => user::SHOWS,
+        "name" | "questions" => user::SHOWS,
         "people" | "free" | "minutes" | "off" | "rare" | "sound" => user::PEOPLE,
         "sources" => user::SOURCES,
         "jingles" | "screens" => user::JINGLES,
@@ -367,9 +369,14 @@ fn fix(s: &mut Show, st: &hub::Studio) -> Result<(), String> {
         || s.to.values().any(|l| l.len() > 32)
         || s.dress.items.len() > 40
         || s.dress.titles.len() > 40
+        || s.questions.len() > 40
     {
         return Err("this is too many".into());
     }
+    for q in &mut s.questions {
+        *q = clean(q, 400);
+    }
+    s.questions.retain(|q| !q.is_empty());
     for p in &mut s.people {
         (p.name, p.role) = (clean(&p.name, 60), clean(&p.role, 80));
         if p.id.is_empty() || p.id.len() > 40 {
@@ -642,7 +649,12 @@ async fn air_clip(Room(s): Room, me: User, Path(id): Path<String>, Json(b): Json
         kind: "in".into(),
         video: true,
         ms: i["ms"].as_i64().unwrap_or(0),
-        player: format!("air:{}", b.channel),
+        // Un vMix se dit par son identifiant, une voie d'Air par sa lettre.
+        player: if s.studio().players.iter().any(|p| p.id == b.channel) {
+            b.channel.clone()
+        } else {
+            format!("air:{}", b.channel)
+        },
         clip: b.clip,
         ..Jingle::default()
     };
@@ -658,10 +670,26 @@ async fn air_clip(Room(s): Room, me: User, Path(id): Path<String>, Json(b): Json
     Ok(Json(json!({ "id": new })))
 }
 
+#[derive(Deserialize)]
+struct Subject {
+    #[serde(default)]
+    subject: String,
+}
+
+/// L'IA prépare les questions de l'émission ouverte ; elles arrivent dans son état.
+async fn questions(Room(s): Room, me: User, Path(id): Path<String>, Json(b): Json<Subject>) -> ApiResult<StatusCode> {
+    me.need(user::SHOWS)?;
+    if s.config().show != id {
+        return Err(gone());
+    }
+    blocking(move || crate::brain::questions(&s, &clean(&b.subject, 400))).await?.map_err(clash)?;
+    Ok(StatusCode::ACCEPTED)
+}
+
 /// Les éléments de Graphics.
 async fn items(Room(s): Room, me: User) -> ApiResult<Json<Value>> {
     me.need(user::DRESS)?;
-    let l = blocking(move || dress::items(&s.core, &hand(&me))).await?;
+    let l = blocking(move || dress::items(&s, &hand(&me))).await?;
     Ok(Json(match l {
         Ok(l) => json!({ "items": l }),
         Err(e) => json!({ "items": [], "error": e.1 }),

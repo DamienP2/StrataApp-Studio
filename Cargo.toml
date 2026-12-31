@@ -23,7 +23,7 @@ mime_guess = "2"
 fontdue = "0.9"
 jpeg-encoder = { version = "0.7", features = ["simd"] }
 # Le Core.
-ureq = { version = "3", default-features = false, features = ["json"] }
+ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
 jiff = "0.2"
 libc = "0.2"
 # Le modèle de parole du Core, sur l'ONNX Runtime qu'il installe (rien n'est embarqué).

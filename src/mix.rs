@@ -47,9 +47,26 @@ pub struct Out {
     /// L'image d'attente au format du programme (et de quoi elle est faite) ; montrée maintenant.
     still: Mutex<Option<(String, Arc<Vec<u8>>)>>,
     held: AtomicBool,
+    /// Le niveau de chaque retour (dBFS), et quand il a été entendu.
+    loud: Mutex<HashMap<String, (f32, i64)>>,
 }
 
 impl Out {
+    fn heard(&self, id: &str, pcm: &[f32]) {
+        let peak = pcm.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+        let db = if peak > 1e-6 { 20.0 * peak.log10() } else { -120.0 };
+        let mut l = self.loud.lock().unwrap();
+        let e = l.entry(id.into()).or_insert((-120.0, 0));
+        *e = (db.max(e.0 - 1.0), now_ms());
+    }
+
+    /// Les retours qui s'écrivent : leur niveau.
+    pub fn levels(&self) -> serde_json::Map<String, serde_json::Value> {
+        let l = self.loud.lock().unwrap();
+        let now = l.iter().filter(|(_, v)| now_ms() - v.1 < 2000);
+        now.map(|(k, v)| (k.clone(), serde_json::json!([(v.0 * 10.0).round() / 10.0]))).collect()
+    }
+
     pub fn tall(&self) -> Receiver<Shot> {
         let (tx, rx) = sync_channel(SPARE);
         *self.tall.lock().unwrap() = Some(tx);
@@ -296,6 +313,18 @@ fn middle(b: &[u8], v: &Video) -> Vec<u8> {
     out
 }
 
+/// Une note d'essai dans l'oreillette, `at` ms après l'avoir demandée.
+fn bip(at: i64, out: &mut [f32]) {
+    if !(0..900).contains(&at) {
+        return;
+    }
+    for (i, f) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let t = at as f32 / 1000.0 + i as f32 / 48_000.0;
+        let v = (t * 880.0 * std::f32::consts::TAU).sin() * 0.12;
+        f.iter_mut().for_each(|x| *x += v);
+    }
+}
+
 pub fn tall_width(v: &Video) -> usize {
     (TALL * v.height as usize / 1080).min(v.width as usize) & !3
 }
@@ -451,13 +480,17 @@ pub fn run(app: &Arc<App>) {
         app.insert.sound(&mut pcm);
         app.walls.sound(&mut pcm);
         // Les retours : ce qui n'est pas un micro, et les voix de ceux qu'on n'est pas.
-        for (_, ch, w) in &mut o.back {
+        for (id, ch, w) in &mut o.back {
             let mut b: Vec<f32> = pcm.iter().zip(&direct).map(|(a, d)| a - d).collect();
             let hears = |from: Option<u8>| ch.map_or(from.is_some(), |n| from != Some(n));
             for (_, x) in voices.iter().filter(|v| hears(v.0)) {
                 b.iter_mut().zip(x).for_each(|(o, v)| *o += v * gain);
             }
+            if ch.is_none() {
+                bip(now_ms() - app.beep.load(Ordering::Relaxed), &mut b);
+            }
             b.iter_mut().for_each(|v| *v = v.clamp(-0.89, 0.89));
+            app.out.heard(id, &b);
             let _ = w.write_at(from, &b);
         }
         if hold.is_some() {

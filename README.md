@@ -45,12 +45,20 @@ La réalisation automatique d'une émission de plateau : Studio écoute les micr
   en même temps ; les fichiers des HyperDeck sont copiés ensuite. Tous les
   fichiers commencent et finissent à la même image : ils se superposent au montage. Lire, télécharger, envoyer vers un
   serveur du Core.
+- **Players** : une voie de Strata Air, un HyperDeck ou un vMix, que Studio lance et arrête ; leur image arrive par une
+  entrée du studio ou par le mélangeur.
+- **Les écrans** du plateau et l'écran de retour branchés sur le réseau (Samsung, LG, Sony Bravia, PJLink) s'allument,
+  s'éteignent et changent d'entrée avec le studio.
+- **L'IA** (à activer dans le Core, onglet IA du studio) : la réalisation, la question à reprendre, et avec un modèle de
+  langage les questions à préparer et les titres et chapitres. Elle se sert des connecteurs MCP choisis ; un assistant de
+  l'extérieur peut lire un studio, sans rien commander, à `/<nom du studio>/mcp`.
 - **Habillage** : l'image de Graphics par-dessus le programme, et le nom de chacun la première fois qu'il est seul à
   l'image.
 
-Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio) : leur nom, leur numéro, leurs caméras (chacune dit si elle est fixe ou motorisée)
-(Sony FR7, BRC-AM7), leur mélangeur, leurs enregistreurs, leurs lumières, ce qui les commande, leur écran de retour, et
-ce qui se passe à l'allumage et à la fin. Chacun a ses émissions, ses enregistrements et son bloc
+Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio), avec un onglet par famille d'équipement :
+leurs caméras (fixes, ou motorisées : Sony FR7, BRC-AM7), leurs Calls, leurs canaux Graphics, leurs players, leurs
+enregistreurs, leur son, leur mélangeur, leurs écrans, leurs lumières, leur stockage, leur IA, ce qui les commande, et
+ce qui se passe à l'allumage et à la fin. Chaque appareil s'y essaie. Chacun a ses émissions, ses enregistrements et son bloc
 dans le Routage. Une caméra motorisée se cadre au doigt pendant l'essai ; le cadre se garde avec la place. Dans la
 caméra, VISCA over IP doit être allumé.
 

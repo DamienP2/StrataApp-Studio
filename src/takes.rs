@@ -470,7 +470,7 @@ fn launch(app: &Arc<App>, hand: &Hand, by: &str, live: Option<bool>, zero: i64) 
         // Graphics agit au nom de quelqu'un : une touche n'est personne.
         app.tell("Noms automatiques : seulement quand le tournage est lancé depuis une tablette ou un ordinateur");
     } else if named {
-        n.item = dress::items(&app.core, hand).ok().and_then(|l| l.into_iter().find(|i| i.id == s.dress.item));
+        n.item = dress::items(app, hand).ok().and_then(|l| l.into_iter().find(|i| i.id == s.dress.item));
         if n.item.is_none() {
             app.tell("Noms automatiques : cet habillage n’est plus dans Graphics");
         }
@@ -708,6 +708,7 @@ fn gather(app: &Arc<App>, id: &str) {
         item.error = r.err().unwrap_or_default();
         app.takes.edit(id, |t| t.items.push(item));
     }
+    crate::brain::chapters(app, id);
     store(app, id, |_| true);
     if app.studio().power.off.recorders == "copy" {
         for r in app.studio().recorders.iter().filter(|r| r.kind == "hyperdeck") {
@@ -716,32 +717,68 @@ fn gather(app: &Arc<App>, id: &str) {
     }
 }
 
-/// Où vont tous les fichiers d'un tournage : le serveur choisi pour l'émission, sinon celui du studio (réglé dans le
+/// Où vont tous les fichiers d'un tournage : le serveur choisi pour l'émission, sinon ceux du studio (réglés dans le
 /// Core) ; un dossier par émission et par jour.
-pub fn depot(app: &App, t: &Take) -> Option<(String, String)> {
+pub fn depots(app: &App, t: &Take) -> Vec<(String, String)> {
     let c = app.config();
     let s = c.shows.iter().find(|s| s.id == t.show);
     let st = app.studio();
-    let (server, base) = match s.filter(|s| !s.copy.server.is_empty()) {
-        Some(s) => (s.copy.server.clone(), s.copy.dir.clone()),
-        None => (st.store.server.clone(), st.store.dir.clone()),
+    let own = st.store.servers.iter().filter(|d| d.write);
+    let l: Vec<(String, String)> = match s.filter(|s| !s.copy.server.is_empty()) {
+        Some(s) => vec![(s.copy.server.clone(), s.copy.dir.clone())],
+        None => own.map(|d| (d.server.clone(), d.dir.clone())).collect(),
     };
-    if server.is_empty() {
-        return None;
-    }
     let part = |n: &str| file_name(n, "").trim_end_matches('.').to_string();
-    let at = jiff::Timestamp::from_millisecond(t.at).ok()?.to_zoned(app.zone.read().unwrap().clone());
+    let at = jiff::Timestamp::from_millisecond(t.at).unwrap_or_default().to_zoned(app.zone.read().unwrap().clone());
     let show = s.map_or(t.name.clone(), |s| s.name.clone());
-    let dir = [base, part(&show), at.strftime("%Y-%m-%d %Hh%M").to_string()];
-    Some((server, dir.into_iter().filter(|d| !d.is_empty()).collect::<Vec<_>>().join("/")))
+    let own = [part(&show), at.strftime("%Y-%m-%d %Hh%M").to_string()];
+    let full = |base: String| {
+        let dir = std::iter::once(base).chain(own.clone()).filter(|d| !d.is_empty());
+        dir.collect::<Vec<_>>().join("/")
+    };
+    l.into_iter().map(|(server, base)| (server, full(base))).collect()
+}
+
+/// Ce que ce serveur ne garde plus, après tant de jours (0 : il garde tout) : les rushes, le reste. Rien ne s'efface qui
+/// n'ait une copie entière ailleurs.
+fn stale(i: &Item, days: i64, rushes: u32, films: u32) -> bool {
+    let film = ["pgm", "mp3", "text", "project"].contains(&i.kind.as_str());
+    let most = if film { films } else { rushes };
+    most > 0 && days >= i64::from(most) && !i.busy && i.size > 0 && i.sent.iter().any(|s| s.state == "ok")
+}
+
+/// Le fil qui fait ce ménage, une fois par heure.
+pub fn tidy(app: &Arc<App>) {
+    let mut n = 0u32;
+    while !app.gone() {
+        std::thread::sleep(Duration::from_secs(1));
+        n += 1;
+        let st = app.studio();
+        if !n.is_multiple_of(3600) || app.rolling() || (st.store.rushes, st.store.films) == (0, 0) {
+            continue;
+        }
+        for t in app.takes.all().iter().filter(|t| t.done && t.end > 0) {
+            let days = (now_ms() - t.end) / 86_400_000;
+            for i in t.items.iter().filter(|i| stale(i, days, st.store.rushes, st.store.films)) {
+                match std::fs::remove_file(app.takes.folder(&t.id).join(&i.file)) {
+                    Ok(()) => {
+                        tracing::info!("« {} », {}: removed after {days} days, its copy stays", t.name, i.name);
+                        app.takes.edit(&t.id, |t| t.items.retain(|x| x.id != i.id));
+                    }
+                    Err(e) => tracing::warn!("WARN {} is not removed: {e}", i.file),
+                }
+            }
+        }
+    }
 }
 
 /// Copie ces fichiers là où vont ceux du tournage.
 pub fn store(app: &Arc<App>, id: &str, kinds: impl Fn(&str) -> bool) {
     let Some(t) = app.takes.get(id) else { return };
-    let Some((server, dir)) = depot(app, &t) else { return };
-    for i in t.items.iter().filter(|i| kinds(&i.kind) && !i.busy && i.size > 0) {
-        if let Err(e) = send(app, id, &i.id, &server, &dir) {
+    let to = depots(app, &t);
+    let files = || t.items.iter().filter(|i| kinds(&i.kind) && !i.busy && i.size > 0);
+    for (i, (server, dir)) in files().flat_map(|i| to.iter().map(move |d| (i, d))) {
+        if let Err(e) = send(app, id, &i.id, server, dir) {
             app.tell(&format!(
                 "{} n’est pas copié : {}",
                 i.name,
@@ -811,7 +848,8 @@ pub fn send(app: &Arc<App>, take: &str, item: &str, server: &str, dir: &str) -> 
         i.sent.retain(|s| s.server != server);
         i.sent.push(new);
     });
-    let ask = json!({ "server": server, "file": path, "dir": dir, "name": sent_name(&t, &i) });
+    let ask = json!({ "server": server, "file": path, "dir": dir, "name": sent_name(&t, &i),
+        "verify": app.studio().store.verify });
     let (app, take, item, server) = (app.clone(), take.to_string(), item.to_string(), server.to_string());
     std::thread::spawn(move || {
         let r = copy(&app, &ask);
@@ -859,6 +897,15 @@ mod tests {
         assert_eq!(file_name(" ..", "mp4"), "Fichier.mp4");
         assert_eq!(clean_dir("/A//b/ ").unwrap(), "A/b");
         assert!(clean_dir("../x").is_err() && clean_dir("a\\..").is_err());
+    }
+
+    #[test]
+    fn nothing_leaves_without_a_copy() {
+        let sent = |state: &str| vec![Sent { state: state.into(), ..Sent::default() }];
+        let i = |kind: &str, state: &str| Item { kind: kind.into(), size: 9, sent: sent(state), ..Item::default() };
+        assert!(stale(&i("cams", "ok"), 30, 30, 0) && !stale(&i("cams", "ok"), 29, 30, 0));
+        assert!(!stale(&i("cams", "error"), 90, 30, 0) && !stale(&i("pgm", "ok"), 900, 30, 0));
+        assert!(stale(&i("pgm", "ok"), 90, 0, 90) && !stale(&i("cams", "ok"), 900, 0, 90));
     }
 
     #[test]

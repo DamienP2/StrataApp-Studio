@@ -162,7 +162,7 @@ impl State {
                 let from = (*from as u16).to_be_bytes();
                 command(b"CAuS", &[1, n.saturating_sub(1), from[0], from[1]])
             }
-            Order::Play { .. } => vec![],
+            Order::Play { .. } | Order::Halt | Order::Cue => vec![],
             Order::Record { .. } | Order::Stop if !self.records => vec![],
             Order::Record { name, iso } => {
                 let mut d = [0u8; 144];

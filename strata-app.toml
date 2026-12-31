@@ -8,14 +8,14 @@ stations = ["outputs"]   # par poste (Core › Postes)
 prep = ["outputs"]       # préparer et passer à l'antenne : deux droits
 
 [requires]
-core = ">=0.5.237, <1"
+core = ">=0.5.239, <1"
 
 [run]
 command = "bin/strata-studio"
 
 # L'écran de contrôle (`/<studio>/retour/<code>`) s'ouvre sans session ; un code ne se devine pas.
 [relay]
-public = ["/e/", "/*/retour/*", "/assets/", "/theme.js", "/favicon.svg"]
+public = ["/e/", "/*/retour/*", "/*/mcp", "/assets/", "/theme.js", "/favicon.svg"]
 
 # Les trois pages d'un studio (régie, contrôle, retour), sans connexion, sur les postes déclarés dans le Core.
 [alone]
@@ -31,7 +31,7 @@ rights = [
 call = ["call.access", "call.place", "call.invite"]
 graphics = ["graphics.access", "graphics.operate"]
 air = [
-  "air.access", "air.play", "air.cue",
+  "air.access", "air.play", "air.cue", "air.record", "air.record.stop", "air.record.plan", "air.profile",
   "air.ch.b", "air.ch.c", "air.ch.d", "air.ch.e", "air.ch.f", "air.ch.g", "air.ch.h",
 ]
 

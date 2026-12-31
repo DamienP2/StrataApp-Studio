@@ -1,5 +1,6 @@
 //! Les vidéos lues par un autre que Studio : un HyperDeck branché sur le mélangeur (Studio lui pose le fichier, au format
-//! du programme), ou une voie de Strata Air reliée à Studio dans le Routage (le clip est dans sa playlist).
+//! du programme), un vMix (une de ses vidéos), ou une voie de Strata Air (le clip est dans sa playlist). L'image arrive par
+//! le mélangeur, ou par l'entrée de Studio qui porte l'identifiant du player.
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -28,6 +29,8 @@ pub struct Ext {
     pub j: Jingle,
     pub at: i64,
     pub repeat: bool,
+    /// Son image arrive dans Studio, pas sur le mélangeur.
+    pub line: bool,
 }
 
 impl Ext {
@@ -37,7 +40,7 @@ impl Ext {
 
     /// L'entrée du mélangeur qui le porte ; une voie d'Air est une source comme une autre.
     pub fn plug(&self) -> Option<String> {
-        (!self.j.player.starts_with("air:")).then(|| format!("deck:{}", self.j.player))
+        (!self.line).then(|| format!("deck:{}", self.j.player))
     }
 
     pub fn view(&self) -> Value {
@@ -106,11 +109,12 @@ pub fn follow(app: &Arc<App>) {
         let (st, c) = (app.studio(), app.config());
         let Some(v) = *app.out.video.lock().unwrap() else { continue };
         let ours = |j: &&Jingle| {
-            st.recorders.iter().any(|r| r.id == j.player)
+            st.decks().iter().any(|r| r.id == j.player && r.kind == "hyperdeck")
                 && app.loads.of(j).is_none_or(|s| s != "ok" && wait.get(&j.id).is_none_or(|t| *t < now_ms()))
         };
         let Some(j) = c.current().and_then(|s| s.jingles.iter().find(ours)).cloned() else { continue };
-        let Some(r) = st.recorders.iter().find(|r| r.id == j.player) else { continue };
+        let decks = st.decks();
+        let Some(r) = decks.iter().find(|r| r.id == j.player) else { continue };
         let seen = app.recorders.lock().unwrap().get(&r.id).map(|d| d.seen());
         if seen.is_none_or(|s| !s.online || s.recording == Some(true)) {
             continue;
@@ -154,9 +158,41 @@ fn length(i: &Value) -> i64 {
     (end - n("inMs")).max(0)
 }
 
-/// Les voies d'Air et leurs clips ; `input` : reliée à Studio.
+/// Les vidéos des vMix du studio, sous la même forme que les voies d'Air.
+fn films(app: &App) -> Vec<Value> {
+    let (st, c) = (app.studio(), app.config());
+    let desks = app.recorders.lock().unwrap();
+    let one = |p: &crate::rig::Player| {
+        let seen = desks.get(&p.id).map(|d| d.seen()).unwrap_or_default();
+        let clips = seen.inputs.iter().filter_map(|i| Some(json!({ "id": i.key, "name": i.name, "ms": i.video? })));
+        json!({ "id": p.id, "name": p.name, "film": true, "input": shows(&st, &c, &p.id), "clips": clips.collect::<Vec<_>>() })
+    };
+    st.players.iter().filter(|p| p.kind == "vmix").map(one).collect()
+}
+
+/// Par où l'image de ce player arrive : l'entrée du mélangeur, ou celle de Studio qui porte son identifiant.
+fn shows(st: &crate::rig::Studio, c: &Config, id: &str) -> Option<String> {
+    let line = || c.input(id).filter(|i| !i.source.is_empty()).map(|i| i.id.clone());
+    st.mixer.plug(&format!("deck:{id}")).map(|p| p.what.clone()).or_else(line)
+}
+
+/// Les HyperDeck à qui Studio peut donner un fichier : ceux dont l'image arrive.
+pub fn decks(st: &crate::rig::Studio, c: &Config) -> Vec<Value> {
+    let l = st.decks().into_iter().filter(|r| r.kind == "hyperdeck" && shows(st, c, &r.id).is_some());
+    l.map(|r| json!({ "id": r.id, "name": r.name })).collect()
+}
+
+/// Les voies d'Air et leurs clips, et les vidéos des vMix ; `input` : son image arrive au studio.
 pub fn air(app: &App, hand: &Hand) -> Result<Vec<Value>, No> {
-    let v = app.core.ask("air", "GET", "/api/state", None, Some(hand))?;
+    let mut all = films(app);
+    let own: Vec<String> = app.studio().players.iter().filter(|p| p.kind == "air").map(|p| p.channel.clone()).collect();
+    let v = match app.core.ask("air", "GET", "/api/state", None, Some(hand)) {
+        Err(e) if own.is_empty() && !all.is_empty() => {
+            tracing::debug!("Air: {}", e.1);
+            return Ok(all);
+        }
+        r => r?,
+    };
     let c = app.config();
     let l = v["channels"].as_array().cloned().unwrap_or_default();
     let one = |ch: &Value| {
@@ -165,7 +201,10 @@ pub fn air(app: &App, hand: &Hand) -> Result<Vec<Value>, No> {
             "input": input(&c, ch_id),
             "clips": items(ch).iter().map(|i| json!({ "id": i["id"], "name": i["name"], "ms": length(i) })).collect::<Vec<_>>() })
     };
-    Ok(l.iter().filter(|c| c["kind"] == "player").map(one).collect())
+    // Un studio qui a ses players ne montre qu'eux.
+    let mine = |c: &&Value| own.is_empty() || own.iter().any(|x| c["id"] == x.as_str());
+    all.extend(l.iter().filter(|c| c["kind"] == "player").filter(mine).map(one));
+    Ok(all)
 }
 
 fn command(core: &Core, hand: &Hand, ch: &str, body: Value) -> Result<(), String> {
@@ -186,7 +225,7 @@ pub fn play(app: &Arc<App>, j: &Jingle, repeat: bool) -> Result<(), String> {
             .ok_or("this clip is no longer in the playlist")?;
         command(&app.core, &hand, ch, json!({ "cmd": "load", "index": n }))?;
         let (app, j, ch) = (app.clone(), j.clone(), ch.to_string());
-        app.insert.outside(Some(Ext { at: now_ms() + 300, j: j.clone(), repeat }));
+        app.insert.outside(Some(Ext { at: now_ms() + 300, j: j.clone(), repeat, line: true }));
         std::thread::spawn(move || {
             // Sa première image d'abord : le plan n'arrive jamais sur du noir.
             std::thread::sleep(Duration::from_millis(300));
@@ -199,9 +238,11 @@ pub fn play(app: &Arc<App>, j: &Jingle, repeat: bool) -> Result<(), String> {
         return Ok(());
     }
     let st = app.studio();
-    let r = st.recorders.iter().find(|r| r.id == j.player).ok_or("this player no longer exists")?;
-    let p = st.mixer.plug(&format!("deck:{}", r.id)).ok_or("this player is not on the mixer")?;
-    if app.loads.of(j).as_deref() != Some("ok") {
+    let decks = st.decks();
+    let r = decks.iter().find(|r| r.id == j.player).ok_or("this player no longer exists")?;
+    let on = st.mixer.plug(&format!("deck:{}", r.id));
+    let from = shows(&st, &app.config(), &r.id).ok_or("the picture of this player does not reach the studio")?;
+    if r.kind == "hyperdeck" && app.loads.of(j).as_deref() != Some("ok") {
         return Err("this video is not on the player yet".into());
     }
     let d = app.recorders.lock().unwrap().get(&r.id).cloned().ok_or("this player does not answer")?;
@@ -211,9 +252,19 @@ pub fn play(app: &Arc<App>, j: &Jingle, repeat: bool) -> Result<(), String> {
     if d.seen().recording == Some(true) {
         return Err("this player is recording".into());
     }
-    d.order(Order::Play { name: clip(j), repeat });
-    app.desk.order(Order::Sound(app.slot(p), j.gain() > 0.0));
-    app.insert.outside(Some(Ext { at: now_ms() + STARTS, j: j.clone(), repeat }));
+    d.order(Order::Play { name: if r.kind == "vmix" { j.clip.clone() } else { clip(j) }, repeat });
+    app.insert.outside(Some(Ext { at: now_ms() + STARTS, j: j.clone(), repeat, line: on.is_none() }));
+    match on {
+        Some(p) => app.desk.order(Order::Sound(app.slot(p), j.gain() > 0.0)),
+        // Le temps qu'il lise : le plan n'arrive jamais sur du noir.
+        None => {
+            let (app, side) = (app.clone(), j.place == "side");
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(STARTS as u64));
+                app.insert.show(if side { Doc::Side } else { Doc::Full }, &from);
+            });
+        }
+    }
     Ok(())
 }
 
@@ -230,11 +281,14 @@ pub fn stopped(app: &App, e: &Ext) {
         }
         return;
     }
+    if e.line && app.insert.doc().1 == e.j.player {
+        app.insert.hide();
+    }
     if let Some(p) = app.studio().mixer.plug(&format!("deck:{}", e.j.player)) {
         app.desk.order(Order::Sound(app.slot(p), false));
     }
     if let Some(d) = app.recorders.lock().unwrap().get(&e.j.player) {
-        d.order(Order::Stop);
+        d.order(Order::Halt);
     }
 }
 
@@ -256,7 +310,7 @@ mod tests {
     #[test]
     fn it_ends_alone_unless_it_repeats() {
         let j = Jingle { ms: 1000, player: "h".into(), ..Jingle::default() };
-        let e = |at, repeat| Ext { j: j.clone(), at, repeat };
+        let e = |at, repeat| Ext { j: j.clone(), at, repeat, line: false };
         assert!(e(now_ms() - 2000, false).over() && !e(now_ms() - 2000, true).over() && !e(now_ms(), false).over());
         assert_eq!(e(0, false).plug().as_deref(), Some("deck:h"));
     }

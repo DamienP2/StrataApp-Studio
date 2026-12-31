@@ -26,6 +26,7 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/strata/access", get(access))
         .route("/strata/studios", get(plugged).post(studios))
         .route("/strata/studios/levels", get(levels))
+        .route("/strata/studios/test", post(test))
         .route("/strata/studios/lights", post(lights))
         .route("/strata/studios/screen", post(renew))
         .route("/strata/changed", post(changed))
@@ -72,7 +73,15 @@ async fn levels(State(h): State<Arc<Hub>>, Query(b): Query<One>) -> Json<Value> 
             l.insert(f.id.clone(), json!(v));
         }
     }
-    Json(json!({ "inputs": l }))
+    let outs = h.get(&b.studio).map(|a| a.out.levels()).unwrap_or_default();
+    Json(json!({ "inputs": l, "outputs": outs }))
+}
+
+/// Un essai depuis les réglages : ce qui ne répond pas est aussi une réponse.
+async fn test(State(h): State<Arc<Hub>>, Json(b): Json<crate::trial::Ask>) -> ApiResult<Json<Value>> {
+    let a = h.get(&b.studio).ok_or_else(|| bad("save the studio first"))?;
+    let r = blocking(move || crate::trial::run(&a, &b)).await?;
+    Ok(Json(crate::trial::view(r)))
 }
 
 /// Un essai de lumières depuis les réglages.

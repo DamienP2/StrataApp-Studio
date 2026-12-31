@@ -32,7 +32,8 @@ interface Part extends Pick<Props, 'w' | 'can' | 'airs'> { s: Show; set: Set1 }
 function Who({ w, s, can, airs, set }: Part) {
   const t = useNow();
   const m = mixer(w);
-  const hand = s.manual || !!w.lead;
+  // L'IA ne réalise pas dans ce studio : seule la main reste.
+  const hand = s.manual || !!w.lead || !w.ai.direct;
   const p = s.people.find((x) => x.id === w.air.speaker);
   const since = w.air.since ? `, à l’antenne depuis ${mmss(t - w.air.since)}` : '';
   const down = w.mixer && !w.mixer.online;
@@ -41,7 +42,7 @@ function Who({ w, s, can, airs, set }: Part) {
     <div className="dir">
       <span className={hand ? 'ph' : ''}>{hand ? <Hand size={17} /> : <Sparkles size={17} />}</span>
       <div><b>{hand ? 'Vous réalisez' : 'L’IA réalise'}{m && `, sur ${m}`}</b><small className={down ? 'warn' : ''}>{says}</small></div>
-      <fieldset disabled={!airs || !can('studio.pace')}><Segmented value={hand ? 'main' : 'ia'} onChange={(x) => (x === 'ia' ? send('POST', '/api/auto') : void set({ manual: true }))} options={[{ value: 'ia', label: 'IA' }, { value: 'main', label: 'À la main' }]} /></fieldset>
+      <fieldset disabled={!airs || !can('studio.pace') || !w.ai.direct}><Segmented value={hand ? 'main' : 'ia'} onChange={(x) => (x === 'ia' ? send('POST', '/api/auto') : void set({ manual: true }))} options={[{ value: 'ia', label: 'IA' }, { value: 'main', label: 'À la main' }]} /></fieldset>
     </div>
   );
 }
@@ -80,6 +81,28 @@ function Table({ w, s, can, airs, set }: Part) {
       {s.people.length ? <div className="tb4">{s.people.map((p) => <button key={p.id} type="button" disabled={!place} onClick={() => setPerson(p)}><Face s={s} p={p} z={42} /><b>{p.name}</b><small>{p.role || (p.remote ? 'À distance' : named(w, p.cam) || 'Plan large')}</small></button>)}</div> : <p className="muted pad">Personne</p>}
       {w.guests.list.length > 0 && <div className="jl gst">{w.guests.list.map((g) => <div key={g.id}><i><Phone size={16} /></i><b>{g.name}<small>{g.person ? 'Dans l’émission' : 'En attente'}</small></b><button type="button" className="btn sm" disabled={!airs || !can('studio.guests')} onClick={() => send('POST', `/api/guests/${g.id}`, { in: !g.person })}>{g.person ? <><LogOut size={13} />Faire sortir</> : <><LogIn size={13} />Faire entrer</>}</button></div>)}</div>}
       {person && <PersonDialog key={person.id} w={w} s={s} p={person} save={(people) => set({ people })} onClose={() => setPerson(null)} />}
+    </Box>
+  );
+}
+
+/** Les questions préparées par l'IA, à relire : une par ligne. */
+function Questions({ w, s, can, set }: Part) {
+  const may = can('studio.shows');
+  const [text, setText] = useState(s.questions.join('\n'));
+  const typing = useRef(false);
+  useEffect(() => {
+    if (!typing.current) setText(s.questions.join('\n'));
+  }, [s.questions]);
+  const { busy, error } = w.ai.work;
+  const make = async () => {
+    const subject = await promptDialog({ title: 'Préparer les questions', label: 'Sujet', value: s.name, confirm: 'Préparer' });
+    if (subject === null || (s.questions.length > 0 && !(await confirmDialog({ title: 'Remplacer les questions ?', confirm: 'Remplacer', danger: true })))) return;
+    send('POST', `/api/shows/${s.id}/questions`, { subject });
+  };
+  return (
+    <Box t="Questions" r={may && <button type="button" className="btn sm" disabled={busy} onClick={() => void make()}><Sparkles size={13} />{busy ? 'En préparation…' : 'Préparer'}</button>}>
+      {error && <p className="warn pad">{error}</p>}
+      <textarea className="qst" aria-label="Questions" placeholder="Une question par ligne" rows={Math.min(14, Math.max(3, s.questions.length + 1))} disabled={!may || busy} value={text} onFocus={() => (typing.current = true)} onChange={(e) => setText(e.target.value)} onBlur={() => ((typing.current = false), text !== s.questions.join('\n') && void set({ questions: text.split('\n') }))} />
     </Box>
   );
 }
@@ -355,7 +378,7 @@ export function Regie({ w, can, airs, run }: Props) {
             <Sources {...x} />
             <Box t="Dernières décisions" c="grow dec" r={<Dropdown<Pace> className="ddr" disabled={!can('studio.pace')} value={s.pace} options={PACE} onChange={(pace) => void set({ pace })} />}>{log.length ? <div className="log">{log.map((l) => <div key={l.at}><time>{hms(l.at)}</time><b>{named(w, l.cam)}</b><span>{l.why}{l.hand && ', demandé en régie'}</span></div>)}</div> : <p className="muted pad">Aucune pour le moment</p>}</Box>
           </div>
-          <div className="colr"><Table {...x} /><Medias {...x} /><Dressing {...x} /><Lights {...x} /><Walls {...x} /><Records {...x} /></div>
+          <div className="colr"><Table {...x} />{w.ai.questions && <Questions {...x} />}<Medias {...x} /><Dressing {...x} /><Lights {...x} /><Walls {...x} /><Records {...x} /></div>
         </div>
       </main>
       <aside className="side st4">

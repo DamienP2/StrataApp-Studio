@@ -127,6 +127,16 @@ fn ask(host: &str, uri: &str, user: &str, password: &str) -> Result<String, Door
     }
 }
 
+/// Sa page répond à ce compte ; sans compte, elle répond.
+pub fn hello(c: &Camera) -> Result<(), String> {
+    match ask(c.host(), "/command/inquiry.cgi?inq=system", &c.user, &c.password) {
+        Ok(_) => Ok(()),
+        Err(Door::Refused) if c.user.is_empty() => Err("Compte demandé".into()),
+        Err(Door::Refused) => Err("Mot de passe refusé".into()),
+        Err(_) => Err("Ne répond pas".into()),
+    }
+}
+
 /// L'allume, ou la met en veille, par sa page.
 pub fn power(c: &Camera, on: bool) -> bool {
     let uri = format!("/command/main.cgi?System={}", if on { "on" } else { "standby" });

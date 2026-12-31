@@ -18,7 +18,7 @@ export function Videos() {
   return <Page t="Des vidéos à diffuser ?" s="Un reportage, un générique, une infographie." {...go} c="mid"><Pick v={v} l={[{ v: true, t: 'Oui', i: <Clapperboard /> }, { v: false, t: 'Non', i: <Ban /> }]} on={set} /></Page>;
 }
 
-interface Voie { id: string; name: string; input: string; clips: { id: string; name: string; ms: number }[] }
+interface Voie { /** Un vMix : ses vidéos. */ film?: boolean; id: string; name: string; input: string; clips: { id: string; name: string; ms: number }[] }
 type Tab = Place | `air:${string}`;
 /** Où prendre une vidéo : l'émission, le MAM, un serveur, une voie de Strata Air. */
 export function Finder({ on, busy, tap }: { on: (i: Item) => boolean; busy: (i: Item) => boolean; tap: (i: Item) => void }) {
@@ -41,7 +41,7 @@ export function Finder({ on, busy, tap }: { on: (i: Item) => boolean; busy: (i: 
   const items: Item[] = air ? air.clips.map((c) => ({ id: `air ${air.id} ${c.id}`, name: c.name, ms: c.ms, video: true, still: false, kind: 'in', thumb: null })) : root ? [] : seen.items.filter((i) => (place === 'mam' || has(i.name)) && (place !== 'show' || i.kind !== 'back'));
   const dirs = root ? servers.map((x) => [x.name, { server: x.id, dir: '' }] as const) : seen.dirs.map((d) => [d, { server: at.server, dir: at.dir ? `${at.dir}/${d}` : d }] as const);
   const up = () => setAt(at.dir ? { ...at, dir: at.dir.split('/').slice(0, -1).join('/') } : { server: '', dir: '' });
-  const tabs: [Tab, string][] = [...(mine ? [['show', 'Émission'] as [Tab, string]] : []), ['mam', 'MAM'], ['files', 'Serveurs'], ...voies.map((v) => [`air:${v.id}`, `Strata Air, ${v.name}`] as [Tab, string])];
+  const tabs: [Tab, string][] = [...(mine ? [['show', 'Émission'] as [Tab, string]] : []), ['mam', 'MAM'], ['files', 'Serveurs'], ...voies.map((v) => [`air:${v.id}`, v.film ? v.name : `Strata Air, ${v.name}`] as [Tab, string])];
   const none = !air && seen.error ? seen.error : root ? (servers.length ? '' : 'Aucun serveur ouvert à Studio') : !air && seen.wait ? 'Lecture…' : !items.length && !dirs.length ? (q ? 'Rien à ce nom' : 'Rien ici') : '';
   return <><div className="sg big">{tabs.map(([k, n]) => <button key={k} type="button" className={tab === k ? 'on' : ''} onClick={() => (setTab(k), setQ(''))}>{n}</button>)}</div>
     <div className="fnd">{place === 'files' && !!at.server && (at.dir || servers.length > 1) && <button type="button" onClick={up}><ChevronLeft />{at.dir.split('/').pop() || servers.find((x) => x.id === at.server)?.name}</button>}<Search /><input value={q} placeholder="Chercher" aria-label="Chercher" onChange={(e) => setQ(e.target.value)} /></div>

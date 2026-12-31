@@ -55,7 +55,7 @@ fn refusal(code: u16, text: &str) -> Option<String> {
     })
 }
 
-fn run(r: &Recorder, desk: &Desk, stay: &dyn Fn() -> bool) -> Result<(), String> {
+pub fn run(r: &Recorder, desk: &Desk, stay: &dyn Fn() -> bool) -> Result<(), String> {
     let to = at(&r.address, PORT)?;
     let mut s = TcpStream::connect_timeout(&to, Duration::from_secs(3)).map_err(|_| "Ne répond pas".to_string())?;
     let _ = (s.set_nodelay(true), s.set_write_timeout(Some(Duration::from_secs(2))));
@@ -139,7 +139,9 @@ fn run(r: &Recorder, desk: &Desk, stay: &dyn Fn() -> bool) -> Result<(), String>
                     desk.note(|s| s.error = String::new());
                     format!("record: name: {}\r\n", super::plain(&name))
                 }
-                Order::Stop => "stop\r\n".into(),
+                Order::Stop | Order::Halt => "stop\r\n".into(),
+                // Le premier clip du disque, arrêté sur sa première image.
+                Order::Cue => "preview: enable: false\r\ngoto: clip: start\r\n".into(),
                 Order::Play { name, repeat } => {
                     desk.note(|s| s.error = String::new());
                     let name = name.replace(['\r', '\n'], "");
@@ -160,14 +162,19 @@ fn run(r: &Recorder, desk: &Desk, stay: &dyn Fn() -> bool) -> Result<(), String>
     Ok(())
 }
 
-/// Le fil d'un HyperDeck, tant que ses réglages sont ceux-là.
+/// Le fil d'un appareil (HyperDeck, vMix, voie d'Air), tant que ses réglages sont ceux-là.
 fn keep(app: &Arc<App>, r: Recorder, desk: Arc<Desk>) {
-    let stay = || !app.gone() && app.studio().recorders.contains(&r);
+    let stay = || !app.gone() && app.studio().decks().contains(&r);
     let mut told = String::new();
     while stay() {
-        let why = run(&r, &desk, &stay).err().unwrap_or_default();
+        let done = match r.kind.as_str() {
+            "air" => super::air::run(app, &r, &desk, &stay),
+            "vmix" => super::vmix::run(&r.address, &desk, &stay),
+            _ => run(&r, &desk, &stay),
+        };
+        let why = done.err().unwrap_or_default();
         if why != told && !why.is_empty() {
-            tracing::warn!("WARN the recorder {}: {why}", r.address);
+            tracing::warn!("WARN {} {}{}: {why}", r.name, r.address, r.channel);
         }
         desk.lost(&why);
         told = why;
@@ -229,16 +236,32 @@ pub fn put(r: &Recorder, from: &Path, name: &str) -> Result<(), String> {
     Err(why)
 }
 
+/// Le même appareil, sous deux noms.
+fn same(a: &Recorder, b: &Recorder) -> bool {
+    (&a.kind, &a.address, &a.channel) == (&b.kind, &b.address, &b.channel)
+}
+
 pub fn follow(app: &Arc<App>) {
     let mut had: Vec<Recorder> = vec![];
     while !app.gone() {
-        let want: Vec<Recorder> = app.studio().recorders.iter().filter(|r| !r.address.is_empty()).cloned().collect();
+        let mut want = app.studio().decks();
+        want.retain(|r| !r.address.is_empty() || !r.channel.is_empty());
         if want != had {
             let mut l = app.recorders.lock().unwrap();
-            l.retain(|id, _| want.iter().any(|r| r.id == *id && had.contains(r)));
-            for r in want.iter().filter(|r| !had.contains(r)) {
+            // Celui qui tenait une liaison à deux s'en va : l'autre reprend la sienne.
+            let shared = |r: &Recorder| had.iter().any(|x| x.id != r.id && same(x, r));
+            l.retain(|id, _| want.iter().any(|r| r.id == *id && had.contains(r) && !shared(r)));
+            let new: Vec<_> = want.iter().filter(|r| !l.contains_key(&r.id)).cloned().collect();
+            for r in &new {
                 let d = Arc::new(Desk::default());
                 l.insert(r.id.clone(), d.clone());
+                // Un appareil qui lit et enregistre n'a qu'une liaison : le premier la tient, l'autre s'en sert.
+                if let Some(x) = want.iter().take_while(|x| x.id != r.id).find(|x| same(x, r)) {
+                    if let Some(own) = l.get(&x.id).cloned() {
+                        l.insert(r.id.clone(), own);
+                        continue;
+                    }
+                }
                 let (a, r) = (app.clone(), r.clone());
                 std::thread::Builder::new()
                     .name("std-hyperdeck".into())

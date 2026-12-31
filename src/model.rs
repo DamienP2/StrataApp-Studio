@@ -235,6 +235,8 @@ pub struct Show {
     pub dress: Dress,
     /// Lancée à l'improviste : refaite à chaque fois.
     pub quick: bool,
+    /// Les questions préparées ([`crate::brain`]), à relire.
+    pub questions: Vec<String>,
 }
 
 impl Default for Show {
@@ -265,6 +267,7 @@ impl Default for Show {
             copy: Copy::default(),
             dress: Dress::default(),
             quick: false,
+            questions: vec![],
         }
     }
 }
@@ -352,6 +355,7 @@ impl Show {
         s.people.retain(|p| !p.remote);
         s.jingles.retain(|j| s.screens.values().any(|x| *x == j.id));
         s.dress.titles.clear();
+        s.questions.clear();
         (s.manual, s.quick) = (false, false);
         s
     }
