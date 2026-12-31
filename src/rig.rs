@@ -50,6 +50,8 @@ doc! {
         x: f64,
         z: f64,
         h: f64,
+        /// Orientée à la main ; vide : vers qui elle montre.
+        turn: Option<i16>,
     }
     /// Une entrée prévue en plus des caméras : `audio`, `call`, `graphics` ou `other`.
     Line {
@@ -134,6 +136,7 @@ doc! {
         shape: String,
         size: f64,
         depth: f64,
+        turn: i16,
         /// L'angle de chaque place.
         places: Vec<i16>,
         host: u8,

@@ -22,7 +22,7 @@ export function Home() {
   const [go, setGo] = useState(false);
   // L'anneau se ferme, puis le studio s'allume.
   const on = () => (setGo(true), setTimeout(() => (act('on'), setTimeout(() => setGo(false), 1500)), 560));
-  return <main className="pg home"><span className="brand"><Logo /><b>Strata <i>Studio</i></b></span><div className="sroom">{number > 0 && <span className={cx('big1', number > 9 && 'two')} aria-hidden>{number}</span>}<div><p className="hello">Bonjour, bienvenue au</p><h1>{place}</h1>{x && <p className="nx"><CalendarClock />{hm(x.start)}, {x.name}</p>}{!may && <p className="nx">{airs ? 'Vous ne pouvez pas allumer ce studio' : 'Ce poste n’a pas la main sur l’antenne'}</p>}</div></div><button type="button" className={cx('pow', go && 'go1')} disabled={!may || go} onClick={on}><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="49" /></svg><span><Power /></span><b>Allumer le studio</b></button></main>;
+  return <main className="pg home"><span className="brand"><Logo /><b>Strata <i>Studio</i></b></span><div className="sroom">{number > 0 && <span className={cx('big1', number > 9 && 'two')} aria-hidden>{number}</span>}<div><p className="hello">Bonjour et bienvenue</p><h1>{place}</h1>{x && <p className="nx"><CalendarClock />{hm(x.start)}, {x.name}</p>}{!may && <p className="nx">{airs ? 'Vous ne pouvez pas allumer ce studio' : 'Ce poste n’a pas la main sur l’antenne'}</p>}</div></div><button type="button" className={cx('pow', go && 'go1')} disabled={!may || go} onClick={on}><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="49" /></svg><span><Power /></span><b>Allumer le studio</b></button></main>;
 }
 export function Boot({ end }: { end?: boolean }) {
   const { w, airs, can } = use();
